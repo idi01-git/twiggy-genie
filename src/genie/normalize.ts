@@ -4,6 +4,8 @@ const hindiTerms: Record<string, string> = {
   'मंगवा दो': 'mangwa do', 'मंगवा दे': 'mangwa de', 'मंगा दो': 'mangwa do', 'मंगा दे': 'mangwa de',
   'भेज दो': 'bhej do', 'दिखा दो': 'dikhao', 'दिखाओ': 'dikhao', 'दिखाइए': 'dikhao',
   'हटा दो': 'remove', 'हटाओ': 'remove', 'बताओ': 'batao', 'बता': 'bata',
+  'छोड़ो': 'chhodo', 'छोडो': 'chhodo', 'छोड़ दो': 'chhodo', 'छोड़': 'chhodo',
+  'मूड': 'mood', 'मूट': 'mood', 'स्विंग': 'swing', 'खाने': 'khane',
   'ऑर्डर': 'order', 'मुझे': 'mujhe', 'हमें': 'humein', 'चाहिए': 'chahiye',
   'कुछ': 'kuch', 'तीखा': 'teekha', 'हल्का': 'halka', 'कम': 'kam', 'ज्यादा': 'zyada', 'ज़्यादा': 'zyada',
   'तीस': 'tees', 'पंद्रह': 'pandrah', 'पन्द्रह': 'pandrah',

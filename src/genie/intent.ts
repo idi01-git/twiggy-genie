@@ -32,6 +32,7 @@ export interface Intent {
   sort?: 'rating' | 'price' | 'eta';
   lessSpicy?: boolean;
   light?: boolean;
+  resetPreferences?: boolean;
   hinglish: boolean;
   unknownRestriction?: boolean;
   unsupportedDeadline?: boolean;
@@ -62,7 +63,7 @@ const getNumber = (value?: string): number | undefined => {
 const cuisines: [RegExp, string][] = [
   [/\bsouth indian\b/, 'South Indian'], [/\bnorth indian\b/, 'North Indian'],
   [/\bchinese\b/, 'Chinese'], [/\bsea ?food\b/, 'Seafood'], [/\bstreet food\b/, 'Street Food'],
-  [/\bdesserts?\b|\b(?:sweet dish|mithai|meetha)\b/, 'Desserts'], [/\bhealthy\b/, 'Healthy'],
+  [/\bdesserts?\b|\b(?:sweet(?:s| dish)?|mithai|meetha)\b(?!\s+(?:corn|and|&|sour|corner|spot|house|point|shop|lassi|lime|chilli|chili|pepper|potato|bread|bun|roll))/i, 'Desserts'], [/\bhealthy\b/, 'Healthy'],
 ];
 
 const cityNames: Record<string, string> = {
@@ -75,7 +76,7 @@ const cityPattern = 'bengaluru|bangalore|mumbai|bombay|new delhi|delhi|hyderabad
 export function foodKey(value: string) {
   return value.normalize('NFKC').toLowerCase()
     .replace(/[\u2018\u2019\u02BC]/g, "'")
-    .replace(/[^\p{L}\d]+/gu, ' ').trim()
+    .replace(/[^\p{L}\p{M}\d]+/gu, ' ').trim()
     .split(/\s+/).filter(Boolean).map(word => word
       .replace(/^(biriyani|biryani)s?$/, 'biryani')
       .replace(/^(pr(a|aw)wn|prawns|shrimp|shrimps|jhinga)$/, 'prawn')
@@ -123,7 +124,7 @@ export function dishDietConflict(dishText: string, activeDiet?: Diet): 'nonveg' 
 }
 
 const restaurantPattern = /\b(?:from|at)\s+(?!dairy\b|milk\b|peanuts?\b|nuts?\b|eggs?\b|gluten\b|soy\b|shellfish\b|wheat\b|moongfali\b|badam\b|kaju\b)([\p{L}\d][\p{L}\d &'’.-]*?)(?=\s*[,!?]|\s+(?:where|please|whatever|and|under|below|within|for|in|without|no|with)\b|$)/iu;
-const hinglishPattern = /\b(?:mujhe|humein|chahiye|kuch|kuchh|teekha|tikha|halka|thoda|thode|zyada|jyada|meetha|mithai|moongfali|mungfali|and[ae]|bina|ke andar|ke niche|ke neeche|se kam|khaana|khana|haan|nahi|nahin|nhi|nai|waala|wala|waale|wale|waali|wali|kar do|kardo|karo|dila do|de do|mangwa|bhejo|dikhao|dikha|ruk jao|kitna|bata|batao|badlo|hata|dhai|dedh|sau|hazaar|aadhe|bees|tees|pandrah|bhai|yaar|aur|ek|teen|pyaaz|lehsun|suit|koi|milega|agar|badh|achha|accha|acha|mast|badhiya|badiya|khila|khilao|nashta|chalega|sasta|sasti|saste|mehenga|mehnga|mann|man|doodh|do\s+(?:sau|hazaar|plate|minute|min|ghante|log|baar|bar))\b|[\u0900-\u097F]/iu;
+const hinglishPattern = /\b(?:mujhe|humein|chahiye|kuch|kuchh|teekha|tikha|halka|thoda|thode|zyada|jyada|meetha|mithai|moongfali|mungfali|and[ae]|bina|ke andar|ke niche|ke neeche|se kam|khaana|khana|khane|chhodo|hatao|mood|haan|nahi|nahin|nhi|nai|waala|wala|waale|wale|waali|wali|kar do|kardo|karo|dila do|de do|mangwa|bhejo|dikhao|dikha|ruk jao|kitna|bata|batao|badlo|hata|dhai|dedh|sau|hazaar|aadhe|bees|tees|pandrah|bhai|yaar|aur|ek|teen|pyaaz|lehsun|suit|koi|milega|agar|badh|achha|accha|acha|mast|badhiya|badiya|khila|khilao|nashta|chalega|sasta|sasti|saste|mehenga|mehnga|mann|man|doodh|do\s+(?:sau|hazaar|plate|minute|min|ghante|log|baar|bar))\b|[\u0900-\u097F]/iu;
 
 export function parseIntent(raw: string): Intent {
   const normalized = normalizeMessage(raw);
@@ -136,9 +137,11 @@ export function parseIntent(raw: string): Intent {
   const friendMeat = /\b(?:friend|partner|roommate|brother|sister|wife|husband|colleague|guest)\s+(?:eats?|wants?|prefers?|likes?)\s+(?:chicken|meat|fish|mutton|non[ -]?veg|egg)/i.test(text);
   if (friendMeat) intent.friendDietConflict = true;
 
-  // Extract "actually forget that, show me something cheaper"
-  const forgetPrefix = /^(?:actually\s+)?(?:forget|ignore|scrap|drop|cancel)\s+(?:that|it|this|the previous(?:\s+one)?)[,.\s]+/i.exec(text);
+  // Extract "actually forget that, show me something cheaper" / "छोड़ो हटाओ..." mood pivot
+  const forgetPrefix = /^(?:actually\s+)?(?:forget|ignore|scrap|drop|cancel|leave|skip|chhodo(?:\s+(?:remove|hatao|yaar|bhai))?|remove(?:\s+that)?)\s+(?:that|it|this|the previous(?:\s+one)?|ye sab)?[,.\s]+/i.exec(text);
   let queryText = forgetPrefix ? text.slice(forgetPrefix[0].length) : text;
+  const moodPivot = Boolean(forgetPrefix) || /\b(?:chhodo|mood swing|instead|leave (?:spicy|teekha|tikha)|forget (?:spicy|teekha|tikha)|remove (?:spicy|teekha|tikha)|drop (?:spicy|teekha|tikha)|skip (?:spicy|teekha|tikha)|cancel that)\b/i.test(text);
+  if (moodPivot) intent.resetPreferences = true;
 
   // Extract "I want paneer, but not paneer tikka" before restriction scanning
   const excludeDishMatch = /\b(?:but|par|lekin)\s+not\s+(?:the\s+)?(?!too\s|very\s|₹|rs\b|inr\b|\d|spicy\b|sweet\b|fried\b)([\p{L}][\p{L}\d ]{1,35}?)(?=\s*[,!.?]|$)/iu.exec(queryText);
@@ -229,6 +232,12 @@ export function parseIntent(raw: string): Intent {
   }
   queryText = queryText.replace(/\b(?:i am|i'm|main|mein)\s+(?:a\s+)?(?:vegetarian|veg|jain|eggetarian)(?:\s+hoon)?\b|\b(?:vegetarian|jain|eggetarian|non[ -]?veg(?:etarian)?)\b|\bveg\b(?! dum| thali| hakka| manchurian)/g, ' ');
 
+  // Negated spicy ("तीखा नहीं", "teekha mat do", "leave spicy", "remove spicy", "forget spicy") MUST NOT set min_spice: 4!
+  const negatedSpicy = /\b(?:(?:teekha|tikha|spicy|spice)\s+(?:nahi|nahin|nhi|mat|nope|na)(?:\s+(?:do|de|dena|karo|karna|rakhna|chahiye|dijiye))?|(?:leave|forget|skip|drop|remove|avoid|bina|without|hatao)\s+(?:too\s+|very\s+)?(?:spicy|teekha|tikha|spice)|(?:not|no)\s+(?:in\s+the\s+mood\s+for\s+)?(?:spicy|teekha|tikha))\b/i;
+  if (negatedSpicy.test(queryText)) {
+    intent.resetPreferences = true;
+    queryText = queryText.replace(new RegExp(negatedSpicy.source, 'gi'), ' ');
+  }
   intent.lessSpicy = /\b(?:less spicy|less hot|milder|kam (?:teekha|tikha))\b/.test(queryText);
   const mildSpicy = /\b(?:halka(?:\s+sa)?|thoda(?:\s+sa|\s+hi)?|slightly|lightly|mildly|medium)\s+(?:spicy|teekha|tikha)\b|\b(?:spicy|teekha|tikha)\b[^.,!?]{0,20}\b(?:zyada\s+nahi|jyada\s+nahi|not\s+too\s+(?:much|spicy))\b/i.test(queryText);
   if (intent.lessSpicy || /\b(?:non[ -]?spicy|not (?:too |very )?spicy|no spicy|no spice|mild|bina mirch)\b/.test(queryText)) constraints.max_spice = 2;
@@ -289,16 +298,19 @@ export function parseIntent(raw: string): Intent {
     || /\b(?:show|what's|what is)\s+(?:the\s+)?total\b/i.test(normalized))
     && !/\b(?:add|remove|swap|change|order)\b/i.test(queryText);
 
+  const hasFoodPivot = /\b(?:desserts?|sweet(?:s| dish)?|mithai|meetha|dosa|idli|vada|biryani|paneer|rice|noodles|paratha|dal|curry|soup|salad|khichdi|pav bhaji|upma|poha|brownie|chikki|thali|raita|roti|naan|south indian|north indian|chinese|healthy|street food|seafood)\b/i.test(queryText);
+  const isCartCancel = /\b(?:cancel|radd)\s+(?:my |the |this |that )?order\b|\border\s+(?:cancel|radd)\b/i.test(text) && !moodPivot;
   if (/\b(?:track|where is|status of|order status|order kahan)\b/.test(text)) intent.action = 'track';
-  else if (/\b(?:cancel|radd)\b.*\border\b/.test(text)) intent.action = 'cancel';
+  else if (isCartCancel) intent.action = 'cancel';
   else if (asksCart) intent.action = 'cart';
   else if (explicitNoPlace && !/\b(?:total|cart)\b/.test(normalized)) intent.action = 'cart';
   else if (/\b(?:checkout|check out|review (?:my |the )?(?:cart|order)|preview (?:my |the )?(?:cart|order))\b/.test(text)) intent.action = 'preview';
   else if (/\b(?:swap|replace|exchange)\b/.test(text)) intent.action = 'swap';
-  else if (/\b(?:remove|delete|drop)\b/.test(text)) intent.action = 'remove';
+  else if (/\b(?:remove|delete|drop)\b/.test(text) && !moodPivot && !hasFoodPivot) intent.action = 'remove';
+  else if (/\b(?:remove|delete|drop)\b/.test(text) && !moodPivot && hasFoodPivot && !/\b(?:and|get|give|show|want|chahiye|dikhao|instead|kar do|kar de|kar den|mangwa)\b/i.test(text) && text.split(/\s+/).length <= 5) intent.action = 'remove';
   else if (incrementPattern.test(queryText)) intent.action = 'increment';
   else if (isSetQuantity) intent.action = 'set';
-  else if (/\b(?:show(?: me)?|list|find(?: me)?|browse|recommend|suggest(?:ion[s]?)?|menu|options?|ideas?|dikhao|dikha\s*(?:do|de|na)?|kya (?:hai|milega))\b/.test(queryText) && !/\b(?:order|add|gimme|get me|mangwa)\b/.test(queryText)) intent.action = 'browse';
+  else if ((moodPivot && (hasFoodPivot || /\b(?:something|anything|kuch)\b/i.test(queryText))) || (/\b(?:show(?: me)?|list|find(?: me)?|browse|recommend|suggest(?:ion[s]?)?|menu|options?|ideas?|dikhao|dikha\s*(?:do|de|na)?|kya (?:hai|milega))\b/.test(queryText) && !/\b(?:order|add|gimme|get me|mangwa)\b/.test(queryText))) intent.action = 'browse';
 
   if (intent.action === 'track' || intent.action === 'cancel') {
     intent.orderId = raw.match(/\b(?:[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}|(?:ord|order)[_-][\w-]{5,})\b/i)?.[0];
@@ -340,9 +352,11 @@ export function parseIntent(raw: string): Intent {
     intent.quantity = getNumber(lineQuantity[2]);
     queryText = queryText.replace(lineQuantity[0], ' ');
   }
+  // Strip Hindi imperative verb "do" ("mat do", "kar do", "bhej do") so it never parses as quantity = 2!
+  const quantityQuery = queryText.replace(/\b(?:mat|kar|mangwa|manga|bhej|dila|dikha|bata|rakh|hata|chhod|de)\s+do\b/gi, ' ');
   for (const pattern of quantityPatterns) {
     if (intent.quantity !== undefined) break;
-    const quantity = pattern.exec(queryText.trim());
+    const quantity = pattern.exec(quantityQuery.trim());
     if (!quantity) continue;
     intent.quantity = getNumber(quantity[1] ?? quantity[2] ?? quantity[3]);
     queryText = queryText.replace(quantity[0], ' ');
@@ -380,13 +394,17 @@ export function parseIntent(raw: string): Intent {
   }
 
   // Remove contractions (i'm, what's, don't, etc.) and conversational Hindi/English fillers before extracting dish name
+  if (intent.action === 'browse' && intent.cuisine === 'Desserts' && constraints.min_spice === undefined) {
+    intent.resetPreferences = true;
+  }
   const core = queryText
     .replace(/\b(?:i'm|i'd|i'll|i've|we're|it's|that's|what's|don't|doesn't|didn't|can't|won't|wouldn't|shouldn't|couldn't)\b/g, ' ')
-    .replace(/\b(?:i would like|i'd like|i want|i need|can i get|could i get|can you get|can you|could you|please get|get me|give me|gimme|i am|in the mood for|kind of|sort of|whatever (?:they|you) recommend|you recommend|from (?:my|the) cart|to (?:my|the) cart|for (?:the )?(?:office|lunch|dinner|breakfast|brunch|snack|me|everyone)|(?:that )?arrives?|delivered|delivery|works for me|one of|(?:portions?|pieces?|servings?|plates?) of|as a|my friend eats [\p{L}]+|order kar do|order kardo|order karo|add kar do|add kardo|add karo|mangwa do|mangwa de|bhej do|dila do|khila do|khila de|bata do|bata de|dikha do|dikha de|kar do|kardo|karo|bas total bata|total batao|total bata|confirm nahi karna|including everything|something else|same restaurant|last time|comfort food)\b/gu, ' ')
-    .replace(/\b(?:make (?:it|that|them)|change (?:it|that|quantity)|set (?:it|that|quantity)|make|just|only|order|add|want|need|please|show|list|browse|menu|find|me|my|i|we|am|is|are|was|were|be|been|have|has|had|do|does|did|will|would|could|should|what|which|who|when|where|how|on|in|at|from|of|to|for|with|about|but|yet|like|kind|mood|fancy|feel|feeling|starving|hungry|craving|surprise|warm|hot|cold|crispy|crunchy|savory|savoury|tangy|tasty|yummy|delicious|nice|good|great|best|top|popular|better|cheaper|healthy|filling|heavy|quick|fast|fresh|comfort|cap|limit|was|then|now|also|too|very|really|super|extra|the|a|an|some|something|anything|everything|nothing|options?|recommend|suggestions?|suggest|cuisine|food|meal|lunch|dinner|breakfast|brunch|snack|restaurant|servings?|portions?|plates?|items?|today|that|this|these|those|available|keep|total|budget|under|below|within|not|no|yes|yep|yeah|ok|okay|actually|wait|sorry|bhai|yaar|bro|boss|mujhe|humein|chahiye|kuch|kuchh|achha|accha|acha|achhi|acchi|badiya|badhiya|mast|zabardast|shandar|khila|khilao|chalega|chlega|chalegi|nashta|nasta|khana|khaana|wala|waala|wale|waale|wali|waali|vale|vala|bhejo|dikhao|dikha|kya|hai|hain|hoon|mein|me|ke|ka|ki|ko|pe|se|par|lekin|magar|aur|ya|bata|batao|kar|de|bas|sirf|haan|nahi|nahin|nhi|nai|na|mat|ab|pehle|toh|hi|bhi|koi|pl[sz])\b/g, ' ')
-    .replace(/[^\p{L}\d&+]+/gu, ' ').trim().replace(/\s+/g, ' ');
+    .replace(/\b(?:i would like|i'd like|i want|i need|can i get|could i get|can you get|can you|could you|please get|get me|give me|gimme|i am|in the mood for|kind of|sort of|whatever (?:they|you) recommend|you recommend|from (?:my|the) cart|to (?:my|the) cart|for (?:the )?(?:office|lunch|dinner|breakfast|brunch|snack|me|everyone)|(?:that )?arrives?|delivered|delivery|works for me|one of|(?:portions?|pieces?|servings?|plates?) of|as a|my friend eats [\p{L}]+|order kar do|order kardo|order karo|add kar do|add kardo|add karo|mangwa do|mangwa de|bhej do|dila do|khila do|khila de|bata do|bata de|dikha do|dikha de|kar do|kardo|karo|kar den?|bas total bata|total batao|total bata|confirm nahi karna|including everything|something else|same restaurant|last time|comfort food|mood swing|ho gaya|raha hai|rahi hai|khane ka man|ka man|leave|instead|forget|remove|chhodo|hatao|skip|drop|cancel)\b/gu, ' ')
+    .replace(/\b(?:make (?:it|that|them)|change (?:it|that|quantity)|set (?:it|that|quantity)|make|just|only|order|add|want|need|get|please|show|list|browse|menu|find|me|my|i|we|am|is|are|was|were|be|been|have|has|had|do|does|did|will|would|could|should|what|which|who|when|where|how|on|in|at|from|of|to|for|with|about|but|yet|like|kind|mood|swing|fancy|feel|feeling|starving|hungry|craving|surprise|warm|hot|cold|crispy|crunchy|savory|savoury|tangy|tasty|yummy|delicious|nice|good|great|best|top|popular|better|cheaper|healthy|filling|heavy|quick|fast|fresh|comfort|cap|limit|was|then|now|also|too|very|really|super|extra|the|a|an|some|something|anything|everything|nothing|options?|recommend|suggestions?|suggest|cuisine|food|meal|lunch|dinner|breakfast|brunch|snack|restaurant|servings?|portions?|plates?|items?|today|that|this|these|those|available|keep|total|budget|under|below|within|not|no|yes|yep|yeah|ok|okay|actually|wait|sorry|bhai|yaar|bro|boss|mujhe|humein|chahiye|kuch|kuchh|achha|accha|acha|achhi|acchi|badiya|badhiya|mast|zabardast|shandar|khila|khilao|chalega|chlega|chalegi|nashta|nasta|khana|khaana|khane|man|mann|gaya|raha|rahi|ho|den|wala|waala|wale|waale|wali|waali|vale|vala|bhejo|dikhao|dikha|kya|hai|hain|hoon|mein|me|ke|ka|ki|ko|pe|se|par|lekin|magar|aur|ya|bata|batao|kar|de|bas|sirf|haan|nahi|nahin|nhi|nai|na|mat|ab|pehle|toh|hi|bhi|koi|pl[sz])\b/g, ' ')
+    .replace(/[^\p{L}\p{M}\d&+]+/gu, ' ').trim().replace(/\s+/g, ' ');
   const dish = core.replace(/^(?:and|or|of|to|for|with|but|it|one|more)\s+|\s+(?:and|or|of|to|for|with|but|it|one|more)$/g, '').replace(/\s+\b(?:and|or)\b\s+/g, ' ').trim();
-  if (dish && !/^(?:and|or|of|to|for|with|but|it|waqt|later|wait|hold on|one|two|three|more|m|s|t|re|ve|ll|d|kar|karo|do|de|hai|hoon|mein|me)$/.test(dish)) {
+  const isNoisyHindiWithCuisine = Boolean(intent.cuisine && /[^\x00-\x7F]/.test(dish) && dish.split(/\s+/).length <= 12);
+  if (dish && !isNoisyHindiWithCuisine && !/^(?:and|or|of|to|for|with|but|it|waqt|later|wait|hold on|one|two|three|more|m|s|t|re|ve|ll|d|kar|karo|do|de|den|hai|hoon|mein|me)$/.test(dish)) {
     intent.dish = foodKey(dish);
   }
   if (['order', 'set'].includes(intent.action) && intent.lessSpicy && !intent.dish && !intent.dishId && !intent.choiceIndex) intent.action = 'swap';

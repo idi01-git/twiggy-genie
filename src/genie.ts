@@ -524,11 +524,15 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     return reply('message', t('Checkout requires a current cart review and a separate confirmation. What would you like to do with your cart?', 'Checkout se pehle cart review aur alag confirmation chahiye. Cart mein kya karna hai?'), { reason: 'APPROVAL_REQUIRED' });
   }
 
-  // LLM-first intent routing (with multi-model Groq fallback chain + compact SQLite disk context).
-  // Deterministic regex runs alongside as union safety guard & offline fallback; LLM never gets cart/order authority.
+  // LLM-first intent routing (with multi-model Groq/OpenRouter fallback chain + compact SQLite disk context).
+  // Only short unambiguous single-command operations bypass the LLM; conversational/pivot messages ALWAYS go through the model.
+  const wordLen = raw.split(/\s+/).filter(Boolean).length;
+  const hasPivotMarker = /[,;]|(?:\b(?:chhodo|छोड़|forget|leave|skip|instead|mood|swing|nahi|nahin|mat|meetha|mithai|sweet|dessert)\b)/iu.test(raw);
+  const isShortCommand = ['cart', 'preview', 'track', 'cancel', 'remove', 'keep_only', 'increment', 'split', 'offers'].includes(intentFromText.action) &&
+    wordLen <= 5 && !hasPivotMarker && !intentFromText.resetPreferences;
   const isPureDeterministic = confirmed(raw) || declined(raw) || approvalOverride(raw) ||
-    ['cart', 'preview', 'track', 'cancel', 'remove', 'keep_only', 'increment', 'split', 'offers'].includes(intentFromText.action) ||
-    Boolean(intentFromText.dishId && raw.split(/\s+/).length <= 3) ||
+    isShortCommand ||
+    Boolean(intentFromText.dishId && wordLen <= 3) ||
     Boolean(intentFromText.negatedDiet);
   let llmRouted = false;
   let llmClarify: string | undefined;
@@ -609,14 +613,33 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
       if (routed.sort && !intentFromText.sort) intentFromText.sort = routed.sort;
       if (routed.quantity != null && intentFromText.quantity === undefined) intentFromText.quantity = routed.quantity;
       if (routed.less_spicy && !intentFromText.lessSpicy) intentFromText.lessSpicy = true;
+      const validCuisines = new Map([
+        ['south indian', 'South Indian'], ['north indian', 'North Indian'], ['chinese', 'Chinese'],
+        ['biryani', 'Biryani'], ['street food', 'Street Food'], ['healthy', 'Healthy'],
+        ['desserts', 'Desserts'], ['dessert', 'Desserts'], ['sweet', 'Desserts'], ['sweets', 'Desserts'], ['seafood', 'Seafood'],
+      ]);
+      if (routed.cuisine) {
+        const mappedCuisine = validCuisines.get(routed.cuisine.trim().toLowerCase());
+        if (mappedCuisine) intentFromText.cuisine = mappedCuisine;
+      }
+      if (routed.reset_preferences) {
+        intentFromText.resetPreferences = true;
+        if (routed.min_spice == null) delete intentFromText.constraints.min_spice;
+        if (routed.max_spice == null) delete intentFromText.constraints.max_spice;
+      }
       // LLM dish extraction wins over noisy regex leftovers (e.g. "ye log" -> null),
       // EXCEPT never let dish:null wipe a local diet-conflicting dish ("chicken" on Jain/Veg profile).
       const localDietConflict = intentFromText.dish && dishDietConflict(intentFromText.dish, intentFromText.constraints.diet ?? profile.diet);
       if (!intentFromText.dishId && !intentFromText.unknownRestriction) {
-        if ((routed.dish === null && !localDietConflict) || llmSuggestAlts) delete intentFromText.dish;
+        if ((routed.dish === null && !localDietConflict) || llmSuggestAlts || (routed.reset_preferences && routed.cuisine)) delete intentFromText.dish;
         else if (routed.dish) intentFromText.dish = routed.dish;
       }
-      if ((routed.action === 'browse' || llmSuggestAlts) && !intentFromText.dishId && intentFromText.action === 'order') {
+      // Let LLM rescue noisy regex action misclassifications (e.g. "hatao teekha, meetha do" -> browse),
+      // without ever letting it authorize checkout/placement.
+      if ((routed.action === 'browse' || llmSuggestAlts) && !intentFromText.dishId &&
+          ['order', 'remove', 'cancel', 'set', 'constraints'].includes(intentFromText.action)) {
+        intentFromText.action = 'browse';
+      } else if (routed.action === 'order' && ['remove', 'cancel'].includes(intentFromText.action) && (routed.cuisine || routed.dish) && !intentFromText.dishId) {
         intentFromText.action = 'browse';
       }
       if (routed.action === 'clarify' && routed.clarify_question && !llmSuggestAlts && !intentFromText.dishId &&
@@ -631,6 +654,12 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
   if (memory.pendingIntent) {
     rememberRestrictions(memory, memory.pendingIntent);
     delete memory.pendingIntent;
+  }
+  if (intentFromText.resetPreferences && memory.pendingRestrictions) {
+    // Mood swing: clear negotiable taste/spice preferences while keeping diet, allergies, budget, and ETA strict!
+    delete memory.pendingRestrictions.min_spice;
+    delete memory.pendingRestrictions.max_spice;
+    delete memory.lastShown;
   }
   if (!['track', 'cancel'].includes(intentFromText.action)) {
     addedAllergensThisTurn = rememberRestrictions(memory, intentFromText);

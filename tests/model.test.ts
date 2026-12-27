@@ -280,3 +280,52 @@ test('LLM returning dish:null + diet:nonveg cannot weaken Jain profile or suppre
   assert.doesNotMatch(r2.reply, /Conflict detected|Conflict mila/i);
   assert.equal(searches[1]?.diet, 'jain');
 });
+
+test('Hindi mood swing with हटाओ / तीखा नहीं routes to LLM, clears stale spice, keeps allergy and returns Desserts', async t => {
+  const parsed = parseIntent('छोड़ो हटाओ तीखा नहीं काने का मन कर रहा है मूट स्विंग हो गया, मीठा कर दें मीठा कुछ.');
+  assert.equal(parsed.action, 'browse');
+  assert.equal(parsed.cuisine, 'Desserts');
+  assert.equal(parsed.constraints.min_spice, undefined);
+  assert.equal(parsed.resetPreferences, true);
+  assert.equal(parsed.dish, undefined);
+
+  assert.equal(parseIntent('teekha mat do, meetha chahiye').quantity, undefined);
+  assert.equal(parseIntent('remove spicy and get sweet').action, 'browse');
+  assert.equal(parseIntent('cancel that, order dosa').action, 'browse');
+
+  const original = process.env;
+  process.env = { ...original, GENIE_API_KEY: 'test-only', GENIE_MODEL_CHAIN: 'm1', GENIE_BASE_URL: 'https://api.groq.com/openai/v1' };
+  t.after(() => { process.env = original; });
+  let llmCalled = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    llmCalled += 1;
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      in_domain: true, guardrail_flag: 'none', action: 'browse',
+      dish: null, cuisine: 'Desserts', min_spice: null, max_spice: null, reset_preferences: true, reply_lang: 'hinglish',
+    }) } }] });
+  });
+
+  const state: Record<string, unknown> = {
+    genie: {
+      hinge: true,
+      pendingRestrictions: { min_spice: 4, exclude_allergens: ['peanut'], diet: 'veg', budget: 500 },
+      sessionAllergens: ['peanut'],
+    },
+  };
+  const searches: Record<string, unknown>[] = [];
+  const callTool = async (name: string, input: Record<string, unknown>) => {
+    if (name === 'view_cart') return { ok: true, cart: { items: [], total: 0 } };
+    searches.push(input);
+    return { ok: true, restaurants: [{ id: 'R9', name: 'Sweet Spot', dishes: [
+      { id: 'D99', name: 'Fruit Custard', price: 148, eta_minutes: 25, veg_type: 'veg', spice_level: 0, allergens: ['dairy'] },
+    ] }] };
+  };
+
+  const res = await chat('छोड़ो हटाओ तीखा नहीं काने का मन कर रहा है मूट स्विंग हो गया, मीठा कर दें मीठा कुछ.', state, { city: 'Bengaluru', diet: 'veg', allergens: [], budget: 500 }, callTool);
+  assert.equal(llmCalled, 1);
+  assert.equal(res.kind, 'suggestions');
+  assert.equal(searches[0]?.cuisine, 'Desserts');
+  assert.equal(searches[0]?.min_spice, undefined);
+  assert.ok((searches[0]?.exclude_allergens as string[] | undefined)?.includes('peanut'));
+  assert.equal(res.suggestions?.[0]?.name, 'Fruit Custard');
+});
