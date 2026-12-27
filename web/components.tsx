@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import {
   ArrowDownRight, ArrowRight, ArrowUpRight, BadgeCheck, ShoppingBasket as Basket, Check, ChevronDown, Clock3, CloudSun, Code2,
   Copy, Flame, IceCreamBowl, Leaf, LogOut, MapPin, Minus, PackageCheck, Plus, Settings2, ShieldCheck, Sparkles,
@@ -29,7 +30,7 @@ export function Welcome({ onPrompt, disabled }: { onPrompt: (text: string) => vo
           <p>Tell Genie what you’re craving. Find dishes that fit your taste, budget, and time.</p>
         </div>
         <div className="hero-photo">
-          <img src="/food.webp" alt="Masala dosa, paneer tikka, rice and chutneys" fetchPriority="high" />
+          <img src="/food.webp" alt="Masala dosa, paneer tikka, rice and chutneys" width={1200} height={480} fetchPriority="high" decoding="sync" />
         </div>
       </section>
       <section className="ideas" aria-labelledby="ideas-title">
@@ -165,9 +166,12 @@ export function McpExplorer({ traces }: { traces: Trace[] }) {
       <div className="token-field">
         <input readOnly value={curl} aria-label="Sample eval token command" onFocus={event => event.target.select()} />
         <button type="button" className="icon-button" aria-label={copied ? 'Copied' : 'Copy curl command'} onClick={async () => {
-          try { await navigator.clipboard.writeText(curl); setCopied(true); } catch { /* manual select */ }
+          try { await navigator.clipboard.writeText(curl); setCopied(true); toast.success('Token curl command copied'); } catch { toast.error('Select and copy the command manually.'); }
         }}>{copied ? <Check size={16} /> : <Copy size={16} />}</button>
       </div>
+      <p className="oauth-note">
+        RFC 9728 discovery: <a href="/.well-known/oauth-protected-resource" target="_blank" rel="noreferrer"><code>/.well-known/oauth-protected-resource</code></a> · Bearer header auth (no interactive OAuth login gate).
+      </p>
       <div className="mcp-catalog">
         <strong>8 Registered MCP tools</strong>
         <ul>
@@ -464,7 +468,7 @@ function McpToken() {
         <div className="token-field">
           <input aria-label="MCP bearer token" value={token} readOnly onFocus={event => event.target.select()} />
           <button type="button" className="icon-button" aria-label={copied ? 'Copied' : 'Copy MCP token'} onClick={async () => {
-            try { await navigator.clipboard.writeText(token); setCopied(true); }
+            try { await navigator.clipboard.writeText(token); setCopied(true); toast.success('MCP bearer token copied'); }
             catch { setError('Select and copy the token from the field.'); }
           }}>{copied ? <Check size={17} /> : <Copy size={17} />}</button>
         </div>
@@ -475,6 +479,7 @@ function McpToken() {
         try {
           setToken((await api<{ token: string }>('token', 'POST', { label: 'Browser MCP client' })).token);
           await refreshTokens();
+          toast.success('New MCP access token created');
         } catch (err) { setError(err instanceof Error ? err.message : 'Couldn’t create a token.'); }
         finally { setPending(false); }
       }}>{pending ? 'Creating…' : 'Generate access token'}</button>
@@ -486,6 +491,7 @@ function McpToken() {
               <button type="button" className="text-button" disabled={meta.id === 'legacy'} onClick={async () => {
                 await api(`tokens/${meta.id}`, 'DELETE', {});
                 await refreshTokens();
+                toast.success('Access token revoked');
               }}>Revoke</button>
             </li>
           ))}

@@ -67,11 +67,24 @@ app.get('/health', (_req,res) => {
   db.prepare('SELECT 1 FROM users LIMIT 1').get();
   res.json({ok:true,service:'twiggy',commit:env.COMMIT_SHA || 'local'});
 });
+const oauthProtectedResource = (req: Request, res: Response) => {
+  const origin = env.PUBLIC_ORIGIN || `${req.protocol}://${req.get('host')}`;
+  res.set('Cache-Control', 'public, max-age=300').json({
+    resource: `${origin}/mcp`,
+    bearer_methods_supported: ['header'],
+    scopes_supported: ['commerce:read', 'commerce:write'],
+    resource_documentation: `${origin}/`,
+    authorization_note: 'Direct Bearer authentication. Mint an isolated eval token via POST /api/eval/token or from Account -> Connect an MCP client.',
+  });
+};
+app.get('/.well-known/oauth-protected-resource', oauthProtectedResource);
+app.get('/.well-known/oauth-protected-resource/mcp', oauthProtectedResource);
 registerAuth(app);
 app.all('/mcp', async (req,res) => {
   const id = authenticate(req,true);
   if (!id) {
-    res.set('WWW-Authenticate','Bearer realm="Twiggy"').status(401).json({message:'Valid bearer token required.'});
+    const origin = env.PUBLIC_ORIGIN || `${req.protocol}://${req.get('host')}`;
+    res.set('WWW-Authenticate', `Bearer realm="Twiggy", resource_metadata="${origin}/.well-known/oauth-protected-resource"`).status(401).json({message:'Valid bearer token required.'});
     return;
   }
   await handleMcp(req,res,id);

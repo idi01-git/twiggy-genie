@@ -44,3 +44,23 @@ test('signup, profile persistence, logout and login with isolated cookie session
   assert.equal((await request('/api/profile', second.token)).status, 401);
   assert.ok((await call('auth/logout', next, {})).ok);
 });
+
+test('RFC 9728 OAuth protected resource discovery advertises direct Bearer auth', async () => {
+  for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
+    const res = await fetch(new URL(path, base), {signal: AbortSignal.timeout(10_000)});
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.resource, `${base.origin}/mcp`);
+    assert.deepEqual(body.bearer_methods_supported, ['header']);
+    assert.ok(Array.isArray(body.scopes_supported) && body.scopes_supported.length > 0);
+  }
+  const unauth = await fetch(new URL('/mcp', base), {
+    method: 'POST',
+    headers: {'content-type': 'application/json'},
+    body: '{}',
+    signal: AbortSignal.timeout(10_000),
+  });
+  assert.equal(unauth.status, 401);
+  const wwwAuth = unauth.headers.get('www-authenticate') ?? '';
+  assert.match(wwwAuth, /resource_metadata="[^"]+\/\.well-known\/oauth-protected-resource"/);
+});

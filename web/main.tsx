@@ -1,3 +1,4 @@
+import { Toaster, toast } from 'sonner';
 import {
   ArrowUp, ShoppingBasket as Basket, CircleAlert, Code2, MapPin, Mic, MicOff, PackageCheck,
   RotateCcw, ShieldCheck, Sparkles, UserRound, Users, Volume2, VolumeX,
@@ -185,15 +186,21 @@ function App() {
 
   async function forgetMemory() {
     await api('memory', 'DELETE', {});
+    toast.success('Order history suggestions cleared');
     void loadContext(session.current);
   }
 
   async function toggleFavourite(dishId: string, currentlyStarred: boolean) {
     try {
-      if (currentlyStarred) await api(`favourites/${dishId}`, 'DELETE', {});
-      else await api('favourites', 'POST', { dish_id: dishId });
+      if (currentlyStarred) {
+        await api(`favourites/${dishId}`, 'DELETE', {});
+        toast('Removed from favourites');
+      } else {
+        await api('favourites', 'POST', { dish_id: dishId });
+        toast.success('Saved to favourites');
+      }
       void loadContext(session.current);
-    } catch { /* non-blocking UI helper */ }
+    } catch { toast.error('Could not update favourites'); }
   }
 
   async function signIn(mode: 'login' | 'signup', email: string, password: string) {
@@ -365,6 +372,18 @@ function App() {
       {pane === 'mcp' && <Modal title="MCP tools & trace" onClose={() => setPane(null)}><McpExplorer traces={allTraces} /></Modal>}
       {pane === 'profile' && account && <Modal title="Delivery & preferences" onClose={() => setPane(null)}><ProfileForm profile={account.profile} onSave={saveProfile} onForgetMemory={forgetMemory} /></Modal>}
       {pane === 'account' && account && <Modal title="Your account" onClose={() => setPane(null)}><AccountForm account={account} onAuth={signIn} onLogout={signOut} /></Modal>}
+      <Toaster
+        position="bottom-center"
+        toastOptions={{
+          style: {
+            background: 'var(--surface)',
+            color: 'var(--ink)',
+            border: '1px solid var(--line)',
+            fontFamily: 'inherit',
+            fontSize: '13px',
+          },
+        }}
+      />
     </>
   );
 }

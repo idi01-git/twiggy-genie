@@ -1,4 +1,5 @@
 import { ArrowRight, Check, Copy, LogOut, Minus, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react';
+import { toast } from 'sonner';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, rupees, type GroupDetail, type GroupDish, type GroupRestaurant, type GroupSummary } from './api.js';
 
@@ -222,8 +223,8 @@ export function GroupsPanel({
             <div className="token-field">
               <input readOnly value={shareUrl} aria-label="Group invite link" onFocus={event => event.target.select()} />
               <button type="button" className="icon-button" aria-label={copied ? 'Copied' : 'Copy invite link'} onClick={async () => {
-                try { await navigator.clipboard.writeText(shareUrl); setCopied(true); }
-                catch { setError('Select and copy the link manually.'); }
+                try { await navigator.clipboard.writeText(shareUrl); setCopied(true); toast.success('Group invite link copied'); }
+                catch { toast.error('Select and copy the link manually.'); }
               }}>{copied ? <Check size={16} /> : <Copy size={16} />}</button>
             </div>
           </div>

@@ -2,11 +2,11 @@
 
 Order a meal with a budget, a delivery time, and dietary constraints. Try **“Something spicy under ₹300 in 30 minutes, vegetarian, no peanuts.”** Genie shows a cart with prices and a delivery estimate, then waits for approval. All orders and deliveries are simulated.
 
-[Architecture](ARCHITECTURE.md) · [40-case report](reports/final/summary.md) · [Redacted traces](reports/final/cases.jsonl) · [Safety tests](tests/mcp.test.ts)
+[Architecture](ARCHITECTURE.md) · [External MCP proof](docs/mcp-proof.md) · [40-case report](reports/final/summary.md) · [Extended 200-case report](reports/extended/summary.md) · [Redacted traces](reports/final/cases.jsonl) · [Safety tests](tests/mcp.test.ts)
 
 ### Hackathon demo
 
-**Current AWS demo cutoff is 1 February 2027, 21:01 IST** (running deployed commit `b0c70a1`, covering the competition's 31 January 2027 availability requirement). Use synthetic profiles. After the cutoff the instance powers off and the IP can be reassigned.
+**Current AWS demo cutoff is 1 February 2027, 21:01 IST** (covering the competition's 31 January 2027 availability requirement). Check [`/health`](https://twiggy-13-203-66-143.sslip.io/health) for the exact deployed commit SHA. Use synthetic profiles. After the cutoff the instance powers off and the IP can be reassigned.
 
 - [Genie web app](https://twiggy-13-203-66-143.sslip.io) and [deployment health](https://twiggy-13-203-66-143.sslip.io/health)
 - Streamable HTTP endpoint `https://twiggy-13-203-66-143.sslip.io/mcp`
@@ -58,7 +58,7 @@ Open [Genie](http://127.0.0.1:3000) and check [health](http://127.0.0.1:3000/hea
 
 ## Connect a real MCP client
 
-**Transport** — Streamable HTTP at `http://127.0.0.1:3000/mcp`. Supply `Authorization: Bearer <token>` on every request. No session cookie is accepted on this endpoint. Clients must support custom bearer headers. There is no OAuth discovery service.
+**Transport** — Streamable HTTP at `http://127.0.0.1:3000/mcp`. Supply `Authorization: Bearer <token>` on every request. No session cookie is accepted on this endpoint. Clients must support custom bearer headers. RFC 9728 protected-resource discovery is served at `/.well-known/oauth-protected-resource` (and `/.well-known/oauth-protected-resource/mcp`), and unauthenticated `/mcp` `401` responses include `WWW-Authenticate: Bearer ..., resource_metadata="..."`. There is **no** interactive OAuth authorization server login flow; mint Bearer tokens directly via `POST /api/eval/token` or from the Account UI. See the [redacted external MCP proof](docs/mcp-proof.md) for a live 8-tool transcript and measured latencies.
 
 Create an isolated eval user with this exact POST. Each call returns a new `{"token":"..."}` valid for 24 hours. The endpoint is intentionally open for judging and grants access only to the new identity. Never commit its output.
 
