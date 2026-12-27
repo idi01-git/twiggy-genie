@@ -418,4 +418,11 @@ test('strict-judge regression: regional/medical allergies, strict-under wording,
   assert.match(capped.reply, /Profile budget/i);
   assert.match(capped.reply, /₹215/);
   assert.match(capped.reply, /₹500/);
+
+  // Non-empty cart: browsing under ₹400 reads the active cart and explains remaining budget clearly
+  const cartCtx = await issue({ ...veg, allergens: [], budget: 500 });
+  await api('cart/items', cartCtx, { dish_id: 'D2114', quantity: 1 });
+  const withCart = await chat(cartCtx, 'show me spicy under 400');
+  assert.match(withCart.reply, /already has ₹272/i);
+  assert.match(withCart.reply, /₹127/);
 });

@@ -349,6 +349,9 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     }
     const cap = constraints.budget ?? profile.budget;
     const limit = cap == null ? '' : ` ${constraints.strict_budget ? 'below' : 'within'} ${money(cap)} total`;
+    const cartNote = cart && cart.total > 0 && cap != null
+      ? ` ${t(`(Your cart already has ${money(cart.total)}, leaving ${money(Math.max(0, cap - Number(Boolean(constraints.strict_budget)) - cart.total))}.)`, `(Cart mein pehle se ${money(cart.total)} hain, isliye ${money(Math.max(0, cap - Number(Boolean(constraints.strict_budget)) - cart.total))} bache hain.)`)}`
+      : '';
     const timeLimit = constraints.max_eta_minutes != null ? ` within ${constraints.max_eta_minutes} minutes` : '';
     const exclusion = excluded.length ? ` with your ${excluded.join(', ').replaceAll('_', ' ')} exclusions` : '';
     const dishIdAllergenCheck = Boolean(intent.dishId && explicitAllergenThisTurn && excluded.length);
@@ -358,7 +361,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
       ? `${safeLabel === 'an exact match for that' ? 'That item' : safeLabel} conflicts with your ${inherent.replaceAll('_', ' ')} exclusion.`
       : dishIdAllergenCheck
         ? `${item} cannot be added with your ${excluded.join(', ').replaceAll('_', ' ')} exclusion (or is unavailable in ${city}).`
-        : `I couldn’t find ${safeLabel} in ${city}${limit}${timeLimit}${exclusion}.`;
+        : `I couldn’t find ${safeLabel} in ${city}${limit}${timeLimit}${exclusion}.${cartNote}`;
 
     const args = searchArgs(constraints, quantity);
     applyRemainingBudget(args, profile, cart);
@@ -599,14 +602,10 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     if (!intent.dish) return question(t('What dish or cuisine are you in the mood for?', 'Kaunsi dish ya cuisine khani hai?'));
   }
 
-  let cart: Json | undefined;
-  let usual: Json | undefined;
-  if (intent.action !== 'browse' || usualRequested || intent.repeatRestaurant) {
-    const live = await tool('view_cart', usualRequested || intent.repeatRestaurant ? { include_usual: true } : {});
-    if (!live.ok || !live.cart) return issue(live);
-    cart = live.cart;
-    usual = live.usual;
-  }
+  const live = await tool('view_cart', usualRequested || intent.repeatRestaurant ? { include_usual: true } : {});
+  if (!live.ok || !live.cart) return issue(live);
+  const cart: Json = live.cart;
+  const usual: Json | undefined = live.usual;
   const rows = getRows(cart);
   if (rows.length === 0 && cart) delete memory.focus;
   const stored = constraintsFor(cart?.constraints);
