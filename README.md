@@ -6,7 +6,7 @@ Order a meal with a budget, a delivery time, and dietary constraints. Try **“S
 
 ### Hackathon demo
 
-**Temporary demo through 3 January 2027, 21:01 IST.** Use synthetic profiles. After the cutoff the IP can be reassigned. Do not reuse these URLs or tokens after that time.
+**Temporary demo through 5 January 2027, 21:01 IST.** Use synthetic profiles. After the cutoff the IP can be reassigned. Do not reuse these URLs or tokens after that time.
 
 - [Genie web app](https://twiggy-13-203-66-143.sslip.io) and [deployment health](https://twiggy-13-203-66-143.sslip.io/health)
 - Streamable HTTP endpoint `https://twiggy-13-203-66-143.sslip.io/mcp`
