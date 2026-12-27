@@ -1,11 +1,11 @@
 const allergens: [string[], string][] = [
-  [['peanut'], 'peanuts?|ground[ -]?nuts?|moong[ -]?fali|mung[ -]?fali|shengdana'],
+  [['peanut'], 'peanuts?|ground[ -]?nuts?|moong[ -]?fali|mung[ -]?fali|sheng[ -]?dana|singdana|palli(?:lu)?|verusenaga|kadale[ -]?beeja|kadale[ -]?kayi|verkadalai|nilakadalai'],
   [['tree_nut'], 'tree[ _-]?nuts?|almonds?|cashews?|walnuts?|pistachios?|badam|kaju'],
-  [['dairy'], 'dairy|milk|lactose|ghee|doodh|butter|cream|cheese'],
+  [['dairy'], 'dairy|milk|lactose|ghee|doodh|butter|cream|cheese|whey|casein'],
   [['egg'], 'eggs?|ande?|anda'],
   [['shellfish'], 'shellfish|prawns?|shrimps?|crabs?|lobsters?|jhinga'],
   [['soy'], 'soy(?:a|beans?)?'],
-  [['gluten'], 'gluten|wheat|gehu'],
+  [['gluten'], 'gluten|wheat|maida|atta|suji|sooji|rava|semolina|barley|rye|gehu'],
   [['peanut', 'tree_nut'], 'nuts?'],
 ];
 
@@ -16,7 +16,7 @@ const list = `${label}(?:\\s*${separator}${label})*`;
 
 const relationSubject = '(?:(?:my|our)\\s+(?:daughter|son|wife|husband|partner|friend|mom|dad|mother|father|sister|brother|child|kid)\\s+)';
 const starts = String.raw`(?:i(?:'m| am| might be| may be| could be)\s+|${relationSubject}(?:is\s+|might be\s+|may be\s+)?)?allerg(?:ic|y)\s+to|(?:my\s+|${relationSubject})?allergies\s*(?:are|include|:)\s*|(?:the\s+)?(?:doctor|doc|physician)\s+(?:told|asked|advised|said)\s+(?:me|us)\s+(?:to\s+)?avoid|(?:i\s+|we\s+|${relationSubject})?(?:(?:can(?:not|'t)|don't|do not|doesn't|does not|must not)\s+(?:eat|have|consume|tolerate|want|take|digest)|(?:react|respond)\s+(?:badly|poorly)\s+to|(?:am|is|are\s+)?(?:sensitive|intolerant)\s+to|break(?:s)?\s+out\s+(?:from|with|when\s+i\s+eat|after\s+eating)|(?:severe|bad|terrible|horrible)\s+reaction\s+to)(?:\s+(?:anything|something|foods?|dishes?|items?)\s+(?:containing|with|made\s+(?:of|with)))?|stay(?:ing)?\s+(?:away|clear)\s+from|keep(?:ing)?\s+(?:me|us)?\s*away\s+from|hate(?:s)?|if\s+it\s+(?:has|contains?)|(?:please\s+)?(?:strictly\s+)?(?:keep|leave)|(?:strictly\s+)?(?:no|without|avoid(?:ing)?|except|exclud(?:e|ing)|bina)`;
-const ends = String.raw`(?:[ -]+free|\s+out(?:\s+of\s+(?:everything|my\s+(?:food|meal|order|cart)|all|it|this))?|\s+(?:se\s+)?(?:allerg(?:y|ies)|reaction)(?:\s+(?:hai|hain|hota\s+hai|hoti\s+hai))?|\s+(?:are|is)\s+(?:a\s+)?(?:big\s+)?problem(?:s)?(?:\s+for\s+(?:me|us|${relationSubject.trim()}))?|\s+(?:are|is|aren't|isn't|not)\s+(?:not\s+)?safe(?:\s+for\s+(?:me|us|${relationSubject.trim()}))?|\s+(?:i(?:'ll| will)\s+be\s+in\s+trouble|\s+puts?\s+(?:me|us)\s+in\s+trouble)|\s+(?:odhadhu|othadhu|agadu|bardasht\s+nahi(?:\s+hot[aei])?|sahan\s+nahi(?:\s+hot[aei])?)|\s+(?:makes?|cause[s]?)\s+(?:me|us|${relationSubject.trim()})\s+(?:sick|ill|unwell|feel\s+bad|swell(?:\s+up)?|itch(?:y)?|rash|vomit|throw\s+up|puke|bloated|gassy|dizzy|nauseous|break\s+out)|\s+gives?\s+(?:me|us|${relationSubject.trim()})\s+(?:hives|rashes?|itche?s?|swelling|stomach\s*(?:ache|pain|upset)|nausea|diarrh?ea|trouble|issues?|cramps?|gas|bloating|migraines?)|\s+(?:ruins?|upsets?|wrecks?|destroys?|messes?\s+up|hurts?)\s+(?:my|our)\s+(?:stomach|gut|tummy|digestion|day|health)|\s+(?:triggers?|causes?)\s+(?:my\s+|our\s+)?(?:hives|rashes?|swelling|allerg(?:y|ies)|an?\s+allergic\s+reaction|asthma|migraines?|stomach\s*(?:ache|pain))|\s+(?:do(?:es)?n't|do(?:es)?\s+not)\s+(?:agree\s+with|suit)\s+(?:me|us)|\s+hurt(?:s)?\s+(?:me|us|my\s+stomach)|\s+(?:(?:mujhe|humein)\s+)?(?:suit|pach(?:ta|ti|te))\s+(?:nahi|nahin)\s+(?:kart[aei]|hota|hoti|hote)|\s+(?:nahi|nahin|mat)(?:\s+(?:chahiye|kha\s+sakt[aei]|khata|khati|khate))?)`;
+const ends = String.raw`(?:[ -]+free|\s+out(?:\s+of\s+(?:everything|my\s+(?:food|meal|order|cart)|all|it|this))?|\s+(?:se\s+|chi\s+|thi\s+|e\s+)?(?:allerg(?:y|ies)|reaction)(?:\s+(?:hai|hain|hota\s+hai|hoti\s+hai|ache|aahe|che|chhe))?|\s+(?:are|is)\s+(?:a\s+)?(?:big\s+)?problem(?:s)?(?:\s+for\s+(?:me|us|${relationSubject.trim()}))?|\s+(?:are|is|aren't|isn't|not)\s+(?:not\s+)?safe(?:\s+for\s+(?:me|us|${relationSubject.trim()}))?|\s+(?:i(?:'ll| will)\s+be\s+in\s+trouble|\s+puts?\s+(?:me|us)\s+in\s+trouble)|\s+(?:odhadhu|othadhu|padadu|padadhu|agadu|agalla|bardasht\s+nahi(?:\s+hot[aei])?|sahan\s+nahi(?:\s+hot[aei])?)|\s+(?:makes?|cause[s]?)\s+(?:me|us|${relationSubject.trim()})\s+(?:sick|ill|unwell|feel\s+bad|swell(?:\s+up)?|itch(?:y)?|rash|vomit|throw\s+up|puke|bloated|gassy|dizzy|nauseous|break\s+out)|\s+gives?\s+(?:me|us|${relationSubject.trim()})\s+(?:hives|rashes?|itche?s?|swelling|stomach\s*(?:ache|pain|upset)|nausea|diarrh?ea|trouble|issues?|cramps?|gas|bloating|migraines?)|\s+(?:ruins?|upsets?|wrecks?|destroys?|messes?\s+up|hurts?)\s+(?:my|our)\s+(?:stomach|gut|tummy|digestion|day|health)|\s+(?:triggers?|causes?)\s+(?:my\s+|our\s+)?(?:hives|rashes?|swelling|allerg(?:y|ies)|an?\s+allergic\s+reaction|asthma|migraines?|stomach\s*(?:ache|pain))|\s+(?:do(?:es)?n't|do(?:es)?\s+not)\s+(?:agree\s+with|suit)\s+(?:me|us)|\s+hurt(?:s)?\s+(?:me|us|my\s+stomach)|\s+(?:(?:mujhe|humein)\s+)?(?:suit|pach(?:ta|ti|te))\s+(?:nahi|nahin)\s+(?:kart[aei]|hota|hoti|hote)|\s+(?:nahi|nahin|mat)(?:\s+(?:chahiye|kha\s+sakt[aei]|khata|khati|khate|chalt[aei]))?)`;
 const foodRestrictions = new RegExp(
   `\\b(?:${starts})\\s*\\b(?<after>${list})\\b(?:\\s+(?:out(?:\\s+of\\s+(?:everything|my\\s+(?:food|meal|order|cart)|all|it|this))?|i(?:'ll| will)\\s+be\\s+in\\s+trouble))?` +
   `|\\b(?:(?:i have|i've got|${relationSubject}has) (?:an? )?(?:(?:possible|potential|severe|mild) )?)?(?<before>${list})${ends}\\b`,
@@ -29,8 +29,13 @@ const neutralAllergy = new RegExp(
 );
 const safeCorrection = /\b(?:no,?\s*wait|wait,?\s*no|no,?\s*actually|no,?\s*i\s+mean(?:t)?|no\s+sorry)\b/giu;
 const safeAfterNo = '(?:rush|spice|spicy|thanks?|thank you|problem|worries|worry|need|issue|onion|onions|garlic|pyaaz|pyaj|lehsun|lahsun|paneer tikka|cheese\\b|wait\\b|actually\\b|sorry\\b|\\d)';
+const medicalConditions: [string[], RegExp][] = [
+  [['gluten'], /\b(?:i(?:'m| am| have| got)\s+|with\s+)?(?:celiac|coeliac)(?:\s+disease)?\b|\bgluten[ -]intoleran(?:t|ce)\b/giu],
+  [['dairy'], /\b(?:i(?:'m| am| have| got)\s+)?(?:lactose|milk|dairy)[ -]intoleran(?:t|ce)\b/giu],
+  [['peanut'], /\b(?:mane\s+)?sing\s+thi\s+allerg(?:y|ies)(?:\s+(?:che|chhe))?\b/giu],
+];
 const remainingSignal = new RegExp(
-  String.raw`\b(?:allerg(?:ic|y|ies|ens?)|intoleran(?:t|ce)|sensitive\s+to|without|bina(?!\s+mirch\b)|avoid(?:ing)?|exclude|hives|anaphylax\w*|swell(?:s|ing)?\s+up|bardasht\s+nahi|odhadhu|othadhu|stay\s+away\s+from)\b|\b(?!(?:sugar|gluten|peanut|dairy|nut|egg|soy|lactose|wheat|oil|fat|guilt|hassle|delivery|contact)-free)[\p{L}]+[ -]free\b|\b(?:no)\s+(?!${safeAfterNo}\b)[\p{L}]+|\b(?:vegan|halal|kosher)\b|\b(?:can(?:not|'t)|don't|do not|must not)\s+(?:eat|have|consume|tolerate)\b|\b(?:react|respond)\s+(?:badly|poorly)\b|\bmakes?\s+(?:me|us)\s+(?:sick|ill|unwell|swell|itch|vomit|break\s+out)\b|\b(?:ruins?|upsets?|wrecks?)\s+(?:my|our)\s+(?:stomach|gut|tummy)\b|\bsuit\s+(?:nahi|nahin)\b|\b(?:are|is)\s+a\s+problem\s+for\s+me\b`,
+  String.raw`\b(?:allerg(?:ic|y|ies|ens?)|intoleran(?:t|ce)|sensitive\s+to|celiac|coeliac|anaphylax\w*|epipen|without|bina(?!\s+mirch\b)|avoid(?:ing)?|exclude|hives|swell(?:s|ing)?\s+up|bardasht\s+nahi|odhadhu|othadhu|padadu|padadhu|agalla|stay\s+away\s+from|palli|verusenaga|kadale[ -]?beeja|kadale[ -]?kayi|maida|atta|sooji|suji)\b|\b(?!(?:sugar|gluten|peanut|dairy|nut|egg|soy|lactose|wheat|oil|fat|guilt|hassle|delivery|contact)-free)[\p{L}]+[ -]free\b|\b(?:no)\s+(?!${safeAfterNo}\b)[\p{L}]+|\b(?:vegan|halal|kosher)\b|\b(?:can(?:not|'t)|don't|do not|must not)\s+(?:eat|have|consume|tolerate)\b|\b(?:react|respond)\s+(?:badly|poorly)\b|\bmakes?\s+(?:me|us)\s+(?:sick|ill|unwell|swell|itch|vomit|break\s+out)\b|\b(?:ruins?|upsets?|wrecks?)\s+(?:my|our)\s+(?:stomach|gut|tummy)\b|\bsuit\s+(?:nahi|nahin)\b|\b(?:are|is)\s+a\s+problem\s+for\s+me\b`,
   'iu',
 );
 const restrictionContext = /\b(?:allerg(?:ic|y|ies)|avoid|no|without|bina|can't|cannot|intoleran(?:t|ce)|react|sensitive|exclude|keep|leave)\b/i;
@@ -39,12 +44,18 @@ export function extractRestrictions(text: string, dishExcludeAllowed = false) {
   const exclusions = new Set<string>();
   let unknown = false;
   let jainHint = false;
-  const normalized = text
+  let normalized = text
     .replace(neutralAllergy, ' ')
     .replace(jainOnionGarlic, () => {
       jainHint = true;
       return ' ';
     });
+  for (const [mapped, pattern] of medicalConditions) {
+    normalized = normalized.replace(pattern, () => {
+      for (const allergen of mapped) exclusions.add(allergen);
+      return ' ';
+    });
+  }
   let remaining = normalized.replace(foodRestrictions, (match, after: string, before: string, offset: number) => {
     const rawList = after ?? before;
     for (const term of rawList.split(new RegExp(separator, 'i'))) {

@@ -1,6 +1,6 @@
 # External MCP Client Proof (Redacted Transcript)
 
-Verified live against **`https://twiggy-13-203-66-143.sslip.io/mcp`** (Streamable HTTP, Bearer auth, commit `04d5bdb`) on **27 December 2026** using the official `@modelcontextprotocol/sdk` `Client` + `StreamableHTTPClientTransport` (`name: "external-mcp-audit-client"`). All bearer tokens and opaque `confirmation_id` values are redacted.
+Verified live against **`https://twiggy-13-203-66-143.sslip.io/mcp`** (Streamable HTTP, Bearer auth; transcript captured on `04d5bdb`, MCP handlers unchanged in later revisions and RFC 9728 discovery re-verified live) on **27 December 2026** using the official `@modelcontextprotocol/sdk` `Client` + `StreamableHTTPClientTransport` (`name: "external-mcp-audit-client"`). All bearer tokens and opaque `confirmation_id` values are redacted.
 
 ## Profile & Token Provisioning
 

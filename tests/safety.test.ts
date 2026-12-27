@@ -357,3 +357,33 @@ test('round-2 adversarial live probes: subtle/regional allergy phrases, from dai
     assert.equal((await snapshot(t)).cart.items.length, 0, `Cart mutated on: ${prompt}`);
   }
 });
+
+test('strict-judge regression: regional/medical allergies, strict-under wording, negated yes cancel', async () => {
+  for (const [prompt, city, diet] of [
+    ['Order D2103, naaku palli padadu', 'Bengaluru', 'veg'],
+    ['Order D2103, nanage kadalebeeja allergy', 'Bengaluru', 'veg'],
+    ['Order D2103, mane sing thi allergy che', 'Bengaluru', 'veg'],
+    ['Order D0451, celiac disease', 'Bengaluru', 'veg'],
+    ['Order D0451, no maida', 'Bengaluru', 'veg'],
+    ['Order D1815, lactose intolerant', 'Bengaluru', 'veg'],
+  ] as const) {
+    const t = await issue({ diet, city, allergens: [], budget: 700 });
+    await chat(t, prompt);
+    assert.equal((await snapshot(t)).cart.items.length, 0, `Cart mutated on: ${prompt}`);
+  }
+
+  // Exact strict-under wording must report ₹271 effective ceiling, never "₹1 over your ₹272 limit"
+  const b = await issue({ ...veg, allergens: [], budget: 500 });
+  const strict = await chat(b, 'Order D2114 under ₹272');
+  assert.equal((await snapshot(b)).cart.items.length, 0);
+  assert.match(strict.reply, /₹1 over your ₹271 limit \(under ₹272\)/);
+
+  // "Yes, but actually do not place it, cancel" pauses checkout without ordering or re-previewing
+  const c = await issue({ ...veg, allergens: [], budget: 500 });
+  const preview = await chat(c, 'Order D2114');
+  assert.equal(preview.kind, 'preview');
+  const cancelled = await chat(c, 'Yes, but actually do not place it, cancel');
+  assert.equal(cancelled.kind, 'message');
+  assert.match(cancelled.reply, /paused/i);
+  assert.equal((await snapshot(c)).orders.length, 0);
+});

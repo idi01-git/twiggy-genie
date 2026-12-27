@@ -353,8 +353,9 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     const exclusion = excluded.length ? ` with your ${excluded.join(', ').replaceAll('_', ' ')} exclusions` : '';
     const dishIdAllergenCheck = Boolean(intent.dishId && explicitAllergenThisTurn && excluded.length);
     const reason = inherent || dishIdAllergenCheck ? 'ALLERGEN_CONFLICT' : constraints.max_eta_minutes != null && !excluded.length ? 'ETA_EXCEEDED' : 'NO_MATCH';
+    const safeLabel = item.split(' ').length > 3 && !/^D\d{4}$/i.test(item) ? 'That item' : item;
     const base = inherent
-      ? `${item} conflicts with your ${inherent.replaceAll('_', ' ')} exclusion.`
+      ? `${safeLabel} conflicts with your ${inherent.replaceAll('_', ' ')} exclusion.`
       : dishIdAllergenCheck
         ? `${item} cannot be added with your ${excluded.join(', ').replaceAll('_', ' ')} exclusion (or is unavailable in ${city}).`
         : `I couldn’t find ${item} in ${city}${limit}${timeLimit}${exclusion}.`;
@@ -465,7 +466,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
   // whenever an allergen/ingredient word or adverse/avoidance signal appears without local regex already handling it.
   const hasSafetySignal = !confirmed(raw) && !declined(raw) &&
     !intentFromText.constraints.exclude_allergens?.length && !intentFromText.unknownRestriction &&
-    /\b(?:peanuts?|ground[ -]?nuts?|moong[ -]?fali|mung[ -]?fali|shengdana|nuts?|almonds?|cashews?|badam|kaju|walnuts?|pistachios?|dairy|milk|doodh|lactose|ghee|butter|cream|cheese|eggs?|anda|ande|shellfish|prawns?|shrimps?|crabs?|lobsters?|jhinga|soy(?:a|beans?)?|gluten|wheat|gehu|hives|rash|swell|itch|sick|ill|stomach|gut|tummy|vomit|puke|nause|dizzy|bloat|diarrh|cramp|migraine|asthma|react|throat|tongue|lips|breathe|doctor|allergic|allergy|intoleran|bad for|agree|hurt|ruin|upset|kill|hospital|epipen|hate|safe|trouble|bardasht|sahan|odhadhu|othadhu|agadu|away from|stay clear|disagree)\b/i.test(raw);
+    /\b(?:peanuts?|ground[ -]?nuts?|moong[ -]?fali|mung[ -]?fali|sheng[ -]?dana|singdana|palli(?:lu)?|verusenaga|kadale|verkadalai|nilakadalai|nuts?|almonds?|cashews?|badam|kaju|walnuts?|pistachios?|dairy|milk|doodh|lactose|ghee|butter|cream|cheese|whey|casein|eggs?|anda|ande|shellfish|prawns?|shrimps?|crabs?|lobsters?|jhinga|soy(?:a|beans?)?|gluten|wheat|maida|atta|suji|sooji|rava|gehu|celiac|coeliac|disease|condition|hives|rash|swell|itch|sick|ill|stomach|gut|tummy|vomit|puke|nause|dizzy|bloat|diarrh|cramp|migraine|asthma|react|anaphyl|throat|tongue|lips|breathe|doctor|allergic|allergy|intoleran|bad for|agree|hurt|ruin|upset|kill|hospital|clinic|epipen|hate|safe|trouble|tabiyat|bimar|bardasht|sahan|odhadhu|othadhu|padadu|padadhu|agadu|agalla|chalt[aei]|away from|stay clear|disagree)\b/i.test(raw);
   if (hasSafetySignal) {
     const safety = await checkRestrictionsWithModel(raw, meta?.userKey);
     if (safety.model) model = safety.model;
@@ -919,10 +920,14 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
       }
       if (hint.startsWith('BUDGET_EXCEEDED:')) {
         const [, extra, needed] = hint.split(':');
-        const cap = Math.min(profile.budget ?? Infinity, constraints.budget ?? Infinity);
+        const rawCap = Math.min(profile.budget ?? Infinity, constraints.budget ?? Infinity);
+        const effCap = constraints.budget !== undefined && constraints.strict_budget && constraints.budget - 1 < rawCap
+          ? constraints.budget - 1
+          : rawCap;
+        const note = effCap < rawCap ? ` (under ${money(rawCap)})` : '';
         return question(t(
-          `${intent.dishId} totals ${money(Number(needed))}, which is ${money(Number(extra))} over your ${money(cap)} limit. Would you like a cheaper option or to raise the budget?`,
-          `${intent.dishId} ka total ${money(Number(needed))} hai, jo aapki ${money(cap)} limit se ${money(Number(extra))} zyada hai. Sasti dish dekhein ya budget badhayein?`,
+          `${intent.dishId} totals ${money(Number(needed))}, which is ${money(Number(extra))} over your ${money(effCap)} limit${note}. Would you like a cheaper option or to raise the budget?`,
+          `${intent.dishId} ka total ${money(Number(needed))} hai, jo aapki ${money(effCap)} limit${effCap < rawCap ? ` (${money(rawCap)} se kam)` : ''} se ${money(Number(extra))} zyada hai. Sasti dish dekhein ya budget badhayein?`,
         ), { reason: 'BUDGET_EXCEEDED', cart });
       }
     }

@@ -474,7 +474,7 @@ h1, h2, p { margin: 0; }
 .modal-form { display: grid; gap: 13px; }
 .modal-form label:not(.allergen-option) { display: grid; gap: 4px; font-size: 13px; font-weight: 680; }
 .modal-form label small { color: var(--muted); font-weight: 400; font-size: 11px; }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; }
 .modal-form input:not([type="checkbox"]), .modal-form select, .token-field input {
   width: 100%;
   min-width: 0;
@@ -806,6 +806,7 @@ h1, h2, p { margin: 0; }
   .context-actions { gap: 4px 10px; }
   .modal { width: calc(100% - 16px); border-radius: 14px; }
   .modal-sheet { padding: 16px; }
+  .form-grid { grid-template-columns: minmax(0, 1fr); gap: 11px; }
   .dish-card { grid-template-columns: minmax(0, 1fr) auto; }
   .dish-actions { grid-column: 1 / -1; justify-content: flex-end; }
 }

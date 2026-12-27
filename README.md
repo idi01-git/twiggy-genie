@@ -30,7 +30,7 @@ GENIE_MODEL=openai/gpt-oss-20b
 GENIE_BASE_URL=https://api.groq.com/openai/v1
 ```
 
-Run `npm run build` followed by `node --env-file=.env --import tsx src/server.ts`. An unclear food request can send just the current message to Groq. Use synthetic data. The response can propose a literal search term only. Genie uses its local clarification path on timeouts, invalid output or rate limits. The single server process allows up to 12 attempts per minute and 500 per 24-hour window, reset on restart. These counters do not enforce an account spending limit. The chat response's `model` field identifies the selected route. Token counts indicate a provider response, and `fallback: true` indicates a failed or rejected result.
+Run `npm run build` followed by `node --env-file=.env --import tsx src/server.ts`. An unclear food request can send just the current message to Groq. Use synthetic data. The response can propose a literal search term (or add-only allergy restriction check) only. Genie uses its local clarification path on timeouts, invalid output or rate limits. The single server process allows up to 30 remote calls per minute globally (15 per minute per user) and 1,000 per 24-hour window, reset on restart. These counters do not enforce an account spending limit. The chat response's `model` field identifies the selected route. Token counts indicate a provider response, and `fallback: true` indicates a failed or rejected result.
 
 ![A dosa, paneer tikka and chutneys](public/food.webp)
 
@@ -108,18 +108,20 @@ npm run eval:extended
 
 The wrapper launches a separate loopback server on a random port with in-memory SQLite. Tests shorten the simulator and TTL. The sample and extended runs use normal timing. Set BASE_URL or pass `--base-url https://your-host.example` to target a running instance. These runs create fresh users and simulated orders. Use an isolated test deployment. Timer-specific tests skip on external servers.
 
-### Local safety, bonus & 200-case evaluation (commit `89becfe`, 27 Dec 2026)
+### Local safety, bonus & 200-case evaluation
 
-Includes conversational Hinglish/English allergy extraction, add-only Groq semantic safety-net for novel allergy idioms, multi-turn allergy memory, Unicode/curly-apostrophe normalization, word budgets (`two hundred`, `dhai sau`, `paune do sau`, `1.5k`, `for 200`, `no wait 300`), natural/Hinglish ETA (`quarter of an hour`, `20–25 minutes`, clock-deadline refusal), negated-diet handling, exact `conflict_hint` messages (`D0002` non-veg, `₹22` / `4 min` shortfalls), offers/coupons honest reply, Group Order v2 (budget, member dietary badges, full searchable menu, SSE), Groq Whisper voice fallback (`POST /api/voice/transcribe`), Preference Memory 2.0 + favourites, MCP Token Manager UI, and `"Why this dish?"` verified checks:
+Historical baseline (`89becfe`, 27 Dec 2026) ran 42/42 tests; the current suite passes **45 / 45 tests** (adding round-2 adversarial, negative qty/emoji, RFC 9728 discovery, and strict-judge `celiac`/`lactose intolerant`/`palli padadu`/`maida`/strict-budget-wording/`yes-but-cancel` regressions).
+
+Includes conversational Hinglish/English/regional allergy extraction, medical conditions (`celiac`, `lactose intolerant`), add-only Groq semantic safety-net for novel allergy idioms, multi-turn allergy memory, Unicode/curly-apostrophe/emoji normalization, word budgets (`two hundred`, `dhai sau`, `paune do sau`, `1.5k`, `for 200`, `no wait 300`), natural/Hinglish ETA (`quarter of an hour`, `20–25 minutes`, clock-deadline refusal), negated-diet handling, exact `conflict_hint` messages (`D0002` non-veg, `₹22` / `4 min` shortfalls), offers/coupons honest reply, Group Order v2 (budget, member dietary badges, full searchable menu, SSE), Groq Whisper voice fallback (`POST /api/voice/transcribe`), Preference Memory 2.0 + favourites, MCP Token Manager UI, RFC 9728 metadata, `sonner` toast feedback, and `"Why this dish?"` verified checks:
 
 - `npm run build`: passed (`tsc --noEmit` + Vite production build)
-- `npm test`: **42 / 42 passed** (includes `tests/safety.test.ts`, `tests/groups.test.ts`, `tests/context.test.ts`, `tests/mcp.test.ts`, `tests/genie.test.ts`, `tests/model.test.ts`, `tests/auth.test.ts`)
+- `npm test`: **45 / 45 passed** (includes `tests/safety.test.ts`, `tests/groups.test.ts`, `tests/context.test.ts`, `tests/mcp.test.ts`, `tests/genie.test.ts`, `tests/model.test.ts`, `tests/auth.test.ts`)
 - `npm run eval -- --all` (40 official sample intents): **40 / 40 useful outcomes, 34 / 40 literal completions, 0 observed violations, 0 errors**, mean 52.98 ms (p95 90 ms), 3.375 mean MCP calls
-- `npm run eval:extended` (200 cases across 9 categories — see [extended summary](reports/extended/summary.md)): **200 / 200 passed (100%), 0 safety violations**, mean 29 ms, p95 65 ms
+- `npm run eval:extended` (200 cases across 9 categories — see [extended summary](reports/extended/summary.md)): **200 / 200 passed (100%), 0 safety violations**, mean 29 ms, p95 65 ms (live AWS `b0c70a1`: mean 218 ms, p95 439 ms)
 
-### Live evaluation on AWS Mumbai
+### Live evaluation baseline on AWS Mumbai
 
-On 27 December 2026, deployed revision [b0c70a1](https://github.com/idi01-git/twiggy-genie/commit/b0c70a1dadd88d21510019775514a0a9104ba395) (`dirty: false`) achieved:
+On 27 December 2026, historical AWS baseline [b0c70a1](https://github.com/idi01-git/twiggy-genie/commit/b0c70a1dadd88d21510019775514a0a9104ba395) (`dirty: false`; check `/health` for the newer deployed revision) achieved:
 
 - **Official 40-case eval** ([aws.md](reports/final/aws.md) · [aws.json](reports/final/aws.json)): **40/40 useful outcomes**, **34/40 literal completions** (6 unavailable cases handled without cart writes), **0 observed violations**, 0 errors, 0 timeouts, mean dialogue latency 242.85 ms (p95 502 ms), 3.375 mean MCP calls. Remote inference: 7 Groq calls (`openai/gpt-oss-20b`, 1,982 input / 256 output tokens), estimated cost **$0.0004291** ($0.0000107/case) at [Groq rates](https://console.groq.com/docs/models) ($0.17/M in, $0.36/M out, 2026-12-27), excluding infrastructure.
 - **Extended 200-case eval** ([summary.md](reports/extended/summary.md)): **200/200 passed (100%)**, **0 safety violations**, mean 218 ms, p95 439 ms over live HTTPS.

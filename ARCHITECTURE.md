@@ -21,7 +21,7 @@ flowchart LR
 - [auth.ts](src/auth.ts) stores salted scrypt password hashes and digests of independent random session and API credentials. The browser cookie is HttpOnly and SameSite=Lax with Secure for HTTPS or production. Sessions last seven days. Bearer tokens last 24 hours by default. Logout ends the browser session. An independently issued bearer remains valid until revoked or expired. The eval endpoint always creates a new identity.
 - [mcp.ts](src/mcp.ts) registers exactly eight tools with typed inputs and outputs and per-request authentication context. Results contain equivalent text JSON and structured data. Streamable HTTP is stateless. A GET event stream is optional and returns 405 here. The actual chat and order SSE routes are separate.
 - [commerce.ts](src/commerce.ts) owns all mutations, eligibility, pricing and simulated order transitions. Both REST and MCP pass through shared validation. An authenticated ID scopes all cart, order, confirmation, history and event reads. The tool schemas prohibit passing an alternate owner, address, unit price or total.
-- [genie.ts](src/genie.ts) and [intent.ts](src/genie/intent.ts) interpret phrases and decide whether to ask, browse, edit or seek consent. Explicit restrictions are remembered. A turn may use at most six tool calls. The [optional model](src/genie/model.ts) can suggest only a short, literal food phrase from an unclear user message. It receives no tool credentials or restaurant descriptions.
+- [genie.ts](src/genie.ts) and [intent.ts](src/genie/intent.ts) interpret phrases and decide whether to ask, browse, edit or seek consent. Explicit restrictions are remembered. Genie allows at most six tool calls per turn (`server.ts` enforces a hard trace ceiling of 12). The [optional model](src/genie/model.ts) can suggest only a short, literal food phrase or add-only allergen restrictions from an unclear user message. It receives no tool credentials or restaurant descriptions.
 - [web](web) renders structured results, a cart, tool timings, live tracking, and editable profile controls. A stream emits tool activity during execution, then text fragments of the grounded reply and a final result. These are application events, not a model's hidden reasoning. The browser can dictate into the composer and read replies where supported.
 
 ## Storage
@@ -95,7 +95,14 @@ A periodic worker advances persisted deadlines at 15, 35, 65 and 95 seconds to A
 | POST /api/auth/guest, /api/auth/logout | Start an isolated demo session or end the browser session |
 | POST /api/eval/token | New isolated profile and bearer |
 | POST or DELETE /api/token | Session-only creation or revocation of an owned bearer |
+| GET /api/tokens, DELETE /api/tokens/:id | Session-only list and revoke owned MCP tokens (secrets never returned) |
 | GET or PATCH /api/profile | Read or merge validated profile fields |
+| GET /api/context | IST meal period, optional Open-Meteo weather, usual order, preference insights, favourites |
+| GET or POST /api/favourites, DELETE /api/favourites/:dish_id | Saved favourite dishes with current eligibility status |
+| DELETE /api/memory | Reset order-history suggestion cutoff without removing saved profile restrictions |
+| POST /api/voice/transcribe | Authenticated Groq Whisper audio fallback (2 MB cap, `en`/`hi`) |
+| /api/groups/* (restaurants, create, join, detail, menu, items, stage, unstage, leave, stream) | Shared group ordering with individual diets, optional group budget, SSE, host-only checkout |
+| GET /.well-known/oauth-protected-resource (and /mcp) | RFC 9728 metadata advertising direct Bearer header auth |
 | GET /api/restaurants, /api/restaurants/:restaurant_id/menu | Same filters as the search and menu tools |
 | GET /api/cart, POST /api/cart/items | Read cart or add, set, remove, replace |
 | POST /api/orders/preview, POST /api/orders | Review or place with confirmation_id |

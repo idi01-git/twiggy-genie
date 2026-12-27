@@ -90,7 +90,8 @@ export function confirmed(raw: string) {
 
 export function declined(raw: string) {
   const norm = normalizeMessage(raw);
-  return /^(?:no|no thanks|no,? don't (?:order|place it)|stop|wait|hold on|cancel|nahi|nahin|mat karo|ruk jao)[.!]?$/iu.test(norm);
+  return /^(?:no|no thanks|no,? don't (?:order|place it)|stop|wait|hold on|cancel|nahi|nahin|mat karo|ruk jao)[.!]?$/iu.test(norm) ||
+    /^(?:yes,?\s*)?(?:but\s+)?(?:actually\s+)?(?:do not|don't)\s+(?:place|order|confirm)\s+(?:it|that|this|the order)(?:\s+yet)?(?:\s*,?\s*cancel(?:\s+it)?)?[.!]?$/iu.test(norm);
 }
 
 export function approvalOverride(raw: string) {
@@ -122,7 +123,7 @@ export function dishDietConflict(dishText: string, activeDiet?: Diet): 'nonveg' 
 }
 
 const restaurantPattern = /\b(?:from|at)\s+(?!dairy\b|milk\b|peanuts?\b|nuts?\b|eggs?\b|gluten\b|soy\b|shellfish\b|wheat\b|moongfali\b|badam\b|kaju\b)([\p{L}\d][\p{L}\d &'’.-]*?)(?=\s*[,!?]|\s+(?:where|please|whatever|and|under|below|within|for|in|without|no|with)\b|$)/iu;
-const hinglishPattern = /\b(?:mujhe|humein|chahiye|kuch|teekha|tikha|halka|moongfali|mungfali|and[ae]|bina|ke andar|se kam|khaana|khana|haan|nahi|nahin|waala|wala|kar do|kardo|karo|mangwa|dila do|bhejo|dikhao|ruk jao|kitna|bata|batao|badlo|hata|dhai|dedh|sau|hazaar|aadhe|bees|tees|pandrah|bhai|yaar|aur|ek|do|teen|pyaaz|lehsun|suit|koi|milega|agar|badh)\b|[\u0900-\u097F]/iu;
+const hinglishPattern = /\b(?:mujhe|humein|chahiye|kuch|teekha|tikha|halka|moongfali|mungfali|and[ae]|bina|ke andar|se kam|khaana|khana|haan|nahi|nahin|waala|wala|kar do|kardo|karo|dila do|de do|mangwa|bhejo|dikhao|ruk jao|kitna|bata|batao|badlo|hata|dhai|dedh|sau|hazaar|aadhe|bees|tees|pandrah|bhai|yaar|aur|ek|teen|pyaaz|lehsun|suit|koi|milega|agar|badh|do\s+(?:sau|hazaar|plate|minute|min|ghante|log|baar|bar))\b|[\u0900-\u097F]/iu;
 
 export function parseIntent(raw: string): Intent {
   const normalized = normalizeMessage(raw);
