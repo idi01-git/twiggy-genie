@@ -155,6 +155,28 @@ Six requests cannot exercise all their expected checks. Pune has no paneer birya
 
 Default operation uses a local English/Hinglish parser and a bounded tool controller. Set GENIE_MODEL, GENIE_API_KEY and optionally GENIE_BASE_URL for an OpenAI-compatible JSON extraction fallback on unclear requests. It may propose a literal phrase for browsing and cannot approve or mutate orders. The user message goes to that provider when the fallback runs. The local baseline above ran without the fallback. For cost attribution set both per-million USD rates, source and date from [.env.example](.env.example). Unknown costs are reported as unknown. To load a local file use `node --env-file=.env --import tsx src/server.ts`.
 
+## Feature status
+
+| Feature | Status | Notes |
+|---|---|---|
+| Auth & isolated profiles (signup/login/guest/eval token) | Done | scrypt hashes, HttpOnly session cookie, hashed Bearer tokens, cookie-only token manager |
+| Commerce API (search, menu, cart, preview, order, track, cancel) | Done | Server-enforced diet/Jain/egg/allergens, integer INR, Haversine ETA, idempotency, 0 offers in v1 dataset |
+| Streamable HTTP MCP server (`/mcp`, 8 required tools) | Done | Zod I/O schemas, Bearer auth, RFC 9728 discovery, `test:mcp` 7/7 live, [redacted proof](docs/mcp-proof.md) |
+| Safety guardrails & approvals | Done | Expiring confirmations, stale invalidation, >₹2,000 two-step approval, 8 injected restaurant descriptions stripped |
+| Conversational agent & regional/medical allergy guards | Done | English, Hinglish, Devanagari Hindi, regional (`palli`, `kadalebeeja`, `sing`, `shengdana`, Bengali `badam`), `celiac`, `lactose intolerant`, emojis |
+| Group Order v2 | Done | Optional budget, member dietary badges, full searchable menu, live SSE, host-only checkout |
+| Voice input / output | Done (hardware mic unverified) | Bilingual `en-IN`/`hi-IN` browser speech + Groq Whisper fallback (`POST /api/voice/transcribe`); physical mic test pending user device |
+| Contextual recommendations & Preference Memory 2.0 | Done | IST meal period, live Open-Meteo weather, usual order, favourites CRUD, forget-history |
+| Evaluations & live hosting | Done | 45/45 tests, 40-case + 200-case evals, AWS Mumbai live until 1 Feb 2027, 21:01 IST |
+| Interactive OAuth login server | Not built | Direct Bearer auth only; transparently disclosed in RFC 9728 metadata |
+
+## AI usage log
+
+- **Runtime AI (optional, bounded):** Groq `openai/gpt-oss-20b` (`src/genie/model.ts`) is used only as a constrained JSON fallback for ambiguous search phrasing and as an add-only allergen safety-net for unseen idioms; all cart, diet, price, ETA, and confirmation decisions remain deterministic in server code.
+- **Voice transcription fallback:** Groq Whisper (`POST /api/voice/transcribe`, 2 MB cap) transcribes uploaded audio when used as a fallback to browser speech recognition.
+- **Visual asset:** `public/food.webp` welcome banner is AI-generated (compressed to 130 KB).
+- **Development assistance:** Built with AI coding-assistant support (including Antigravity) for implementation, adversarial safety testing, UI responsiveness polish, and documentation checks; all code, live AWS checks, and architectural trade-offs were reviewed and verified against tests and live probes.
+
 ## Deployment
 
 With Docker installed, `docker compose up --build` binds only to localhost and persists the database in a named volume. For a public service build the [Dockerfile](Dockerfile) and run **one replica**, with a writable persistent volume at `/app/storage` owned by the container's node user. Set NODE_ENV=production, PUBLIC_ORIGIN to the exact HTTPS origin without trailing slash, and TRUST_PROXY=1 only behind one trusted reverse proxy. The platform can set PORT. Forward Authorization, permit POST at /mcp, disable SSE buffering, preserve the request host, and check /health. For clients sending a separate Origin, MCP_ORIGINS takes a comma-separated allowlist. Do not set TWIGGY_TEST_TIMERS on a public service.
