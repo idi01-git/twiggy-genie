@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: node
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    region: singapore
+    plan: starter
+    numInstances: 1
+    autoDeployTrigger: "off"
+    healthCheckPath: /health
+    disk:
+      name: twiggy-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22.16.0"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: DB_PATH
+        value: /var/data/twiggy.sqlite
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
