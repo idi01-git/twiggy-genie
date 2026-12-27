@@ -1,8 +1,8 @@
 {
-  "started": "2026-12-27T17:03:57.395Z",
+  "started": "2026-12-27T17:11:54.664Z",
   "server": "https://twiggy-13-203-66-143.sslip.io",
-  "serverCommit": "89becfe8394b26b5c3cc42cec23c194c18679335",
-  "runnerCommit": "89becfe8394b26b5c3cc42cec23c194c18679335",
+  "serverCommit": "b0c70a1dadd88d21510019775514a0a9104ba395",
+  "runnerCommit": "b0c70a1dadd88d21510019775514a0a9104ba395",
   "dirty": false,
   "datasetSHA256": "fb10d1cd189e87fc78e2f149843b97d1450c62118c65ed6e80e35a42d7e85971",
   "concurrency": 1,
@@ -12,12 +12,17 @@
     "local/genie-intent-v1",
     "openai-compatible/openai/gpt-oss-20b"
   ],
-  "remoteCalls": 1,
-  "inputTokens": 277,
-  "outputTokens": 31,
-  "pricing": null,
-  "costUSD": null,
-  "meanUSD": null,
+  "remoteCalls": 7,
+  "inputTokens": 1982,
+  "outputTokens": 256,
+  "pricing": {
+    "inputPerMillionUSD": 0.17,
+    "outputPerMillionUSD": 0.36,
+    "source": "https://console.groq.com/docs/models",
+    "date": "2026-12-27"
+  },
+  "costUSD": 0.0004291,
+  "meanUSD": 0.0000107275,
   "useful": 40,
   "literal": 34,
   "categories": {
@@ -49,15 +54,15 @@
   "timeouts": 0,
   "firstReplyMs": {
     "count": 40,
-    "mean": 121.975,
-    "median": 89,
-    "p95": 337
+    "mean": 149.125,
+    "median": 89.5,
+    "p95": 460
   },
   "dialogueMs": {
     "count": 40,
-    "mean": 364.3,
-    "median": 218,
-    "p95": 420
+    "mean": 242.85,
+    "median": 232.5,
+    "p95": 502
   },
   "firstCalls": {
     "count": 40,

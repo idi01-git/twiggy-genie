@@ -1,12 +1,12 @@
 {
-  "started": "2026-12-27T17:05:04.673Z",
+  "started": "2026-12-27T17:12:54.253Z",
   "attempted": 200,
   "passed": 200,
   "failed": 0,
   "violations": 0,
   "passRate": 100,
-  "meanMs": 230,
-  "p95Ms": 484,
+  "meanMs": 218,
+  "p95Ms": 439,
   "categories": {
     "official_sample": {
       "attempted": 40,

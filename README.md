@@ -6,7 +6,7 @@ Order a meal with a budget, a delivery time, and dietary constraints. Try **“S
 
 ### Hackathon demo
 
-**Current AWS demo cutoff is 1 February 2027, 21:01 IST** (running deployed commit `89becfe`, covering the competition's 31 January 2027 availability requirement). Use synthetic profiles. After the cutoff the instance powers off and the IP can be reassigned.
+**Current AWS demo cutoff is 1 February 2027, 21:01 IST** (running deployed commit `b0c70a1`, covering the competition's 31 January 2027 availability requirement). Use synthetic profiles. After the cutoff the instance powers off and the IP can be reassigned.
 
 - [Genie web app](https://twiggy-13-203-66-143.sslip.io) and [deployment health](https://twiggy-13-203-66-143.sslip.io/health)
 - Streamable HTTP endpoint `https://twiggy-13-203-66-143.sslip.io/mcp`
@@ -119,10 +119,11 @@ Includes conversational Hinglish/English allergy extraction, add-only Groq seman
 
 ### Live evaluation on AWS Mumbai
 
-On 27 December 2026, deployed revision [89becfe](https://github.com/idi01-git/twiggy-genie/commit/89becfe8394b26b5c3cc42cec23c194c18679335) (`dirty: false`) achieved:
+On 27 December 2026, deployed revision [b0c70a1](https://github.com/idi01-git/twiggy-genie/commit/b0c70a1dadd88d21510019775514a0a9104ba395) (`dirty: false`) achieved:
 
-- **Official 40-case eval** ([aws.md](reports/final/aws.md) · [aws.json](reports/final/aws.json)): **40/40 useful outcomes**, **34/40 literal completions** (6 unavailable cases handled without cart writes), **0 observed violations**, 0 errors, 0 timeouts, mean dialogue latency 364.3 ms (p95 420 ms; case #1 cold start 5.8s), 3.375 mean MCP calls. Remote inference: 1 Groq call (`openai/gpt-oss-20b`, 277 input / 31 output tokens).
-- **Extended 200-case eval** ([summary.md](reports/extended/summary.md)): **200/200 passed (100%)**, **0 safety violations**, mean 230 ms, p95 484 ms over live HTTPS.
+- **Official 40-case eval** ([aws.md](reports/final/aws.md) · [aws.json](reports/final/aws.json)): **40/40 useful outcomes**, **34/40 literal completions** (6 unavailable cases handled without cart writes), **0 observed violations**, 0 errors, 0 timeouts, mean dialogue latency 242.85 ms (p95 502 ms), 3.375 mean MCP calls. Remote inference: 7 Groq calls (`openai/gpt-oss-20b`, 1,982 input / 256 output tokens), estimated cost **$0.0004291** ($0.0000107/case) at [Groq rates](https://console.groq.com/docs/models) ($0.17/M in, $0.36/M out, 2026-12-27), excluding infrastructure.
+- **Extended 200-case eval** ([summary.md](reports/extended/summary.md)): **200/200 passed (100%)**, **0 safety violations**, mean 218 ms, p95 439 ms over live HTTPS.
+- **Round-2 live adversarial suite (13/13 passed):** blocked subtle/regional allergy phrases (`not safe for me`, `bardasht nahi`, `I hate peanuts`, `in trouble`, `enaku peanut odhadhu`, `stay away from dairy`), refused `maine veg chhod diya hai`, swapped `D2114` to Jain (`D2106`), handled `for 2 people` and budget revision cleanly.
 - Live `/mcp` returned all 8 tools and `/api/context` returned live Open-Meteo city-centre weather.
 
 ### Measured local results

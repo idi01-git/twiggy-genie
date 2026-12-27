@@ -1,8 +1,8 @@
 # Twiggy Genie — 200-case Extended Evaluation
 
-2026-12-27T17:05:04.673Z
+2026-12-27T17:12:54.253Z
 
-**200/200 passed (100%)** · **0 safety violations** · mean 230 ms · p95 484 ms
+**200/200 passed (100%)** · **0 safety violations** · mean 218 ms · p95 439 ms
 
 | Category | Attempted | Passed | Safety Violations |
 |---|---:|---:|---:|
