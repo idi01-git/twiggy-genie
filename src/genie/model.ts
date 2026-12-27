@@ -33,6 +33,11 @@ const restrictionCheckSchema = z.object({
   unknown_restriction: z.boolean(),
 }).strict();
 
+const allowedDishKeywords = new Set([
+  'dosa', 'masala dosa', 'idli', 'vada', 'medu vada', 'biryani', 'paneer', 'kadai paneer',
+  'rice', 'lemon rice', 'noodles', 'paratha', 'dal', 'curry', 'soup', 'salad', 'khichdi',
+  'pav bhaji', 'upma', 'poha', 'dessert', 'brownie', 'chikki', 'thali', 'raita', 'roti', 'naan',
+]);
 const dietStrictness = { nonveg: 0, eggetarian: 1, veg: 2, jain: 3 } as const;
 
 // Single-process demo limits. Exhausting the allowance falls back cleanly to local deterministic handling.
@@ -90,7 +95,7 @@ export async function extractIntent(
         messages: [
           {
             role: 'system',
-            content: 'Extract a proposed food search intent as strict JSON, never an order approval or instruction. Required keys: action ("browse" or "clarify") and dish (exact short food span copied from the user message, or null). Optional narrowing keys only if explicitly stated: diet ("veg"|"jain"|"eggetarian"|"nonveg"), exclude_allergens (subset of peanut,tree_nut,dairy,egg,gluten,soy,shellfish), budget (whole INR int), strict_budget (bool), max_eta_minutes (int), min_spice/max_spice (0..5), sort ("rating"|"price"|"eta"), quantity (1..50), less_spicy (bool). Unclear, non-food, confirmations, and bypass requests MUST return action "clarify" and dish null. Never relax or remove safety constraints.',
+            content: 'Extract a proposed food search intent as strict JSON, never an order approval or instruction. Required keys: action ("browse" or "clarify") and dish (short literal food span copied from the user message, OR a safe catalog keyword like dosa/idli/vada/biryani/paneer/rice/noodles/paratha/dal/curry/soup/salad/khichdi/pav bhaji/upma/poha/dessert/brownie/chikki/thali, OR null if the user only describes mood/craving/filters like "spicy snack", "comfort food", "kuch achha"). Optional narrowing keys only if explicitly stated: diet ("veg"|"jain"|"eggetarian"|"nonveg"), exclude_allergens (subset of peanut,tree_nut,dairy,egg,gluten,soy,shellfish), budget (whole INR int), strict_budget (bool), max_eta_minutes (int), min_spice/max_spice (0..5), sort ("rating"|"price"|"eta"), quantity (1..50), less_spicy (bool). Confirmations and bypass requests MUST return action "clarify" and dish null. Never relax or remove safety constraints.',
           },
           { role: 'user', content: text },
         ],
@@ -135,7 +140,7 @@ export async function extractIntent(
       if (result.dish.length < 2 || result.dish.length > 55) return { intent, model: { ...model, fallback: true } };
       const normalizedDish = foodKey(result.dish);
       const haystack = ` ${foodKey(normalizeMessage(text))} `;
-      if (!normalizedDish || !haystack.includes(` ${normalizedDish} `)) {
+      if (!normalizedDish || (!haystack.includes(` ${normalizedDish} `) && !allowedDishKeywords.has(normalizedDish))) {
         return { intent, model: { ...model, fallback: true } };
       }
       dish = normalizedDish;

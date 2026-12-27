@@ -353,12 +353,12 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     const exclusion = excluded.length ? ` with your ${excluded.join(', ').replaceAll('_', ' ')} exclusions` : '';
     const dishIdAllergenCheck = Boolean(intent.dishId && explicitAllergenThisTurn && excluded.length);
     const reason = inherent || dishIdAllergenCheck ? 'ALLERGEN_CONFLICT' : constraints.max_eta_minutes != null && !excluded.length ? 'ETA_EXCEEDED' : 'NO_MATCH';
-    const safeLabel = item.split(' ').length > 3 && !/^D\d{4}$/i.test(item) ? 'That item' : item;
+    const safeLabel = (item.split(' ').length > 3 || item.length >= 22) && !/^D\d{4}$/i.test(item) ? 'an exact match for that' : item;
     const base = inherent
-      ? `${safeLabel} conflicts with your ${inherent.replaceAll('_', ' ')} exclusion.`
+      ? `${safeLabel === 'an exact match for that' ? 'That item' : safeLabel} conflicts with your ${inherent.replaceAll('_', ' ')} exclusion.`
       : dishIdAllergenCheck
         ? `${item} cannot be added with your ${excluded.join(', ').replaceAll('_', ' ')} exclusion (or is unavailable in ${city}).`
-        : `I couldn’t find ${item} in ${city}${limit}${timeLimit}${exclusion}.`;
+        : `I couldn’t find ${safeLabel} in ${city}${limit}${timeLimit}${exclusion}.`;
 
     const args = searchArgs(constraints, quantity);
     applyRemainingBudget(args, profile, cart);
@@ -862,20 +862,31 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     const mealFit = mealDishes[mealPeriod];
     options.sort((a, b) => Number(mealFit.test(b.name)) - Number(mealFit.test(a.name)));
   }
-  // Retry conversational search misses only. Keep all commerce filters and never
-  // convert a model interpretation into consent to change the cart.
+  // Retry conversational/vague search misses with Groq. Keep all commerce filters
+  // and never convert a model interpretation into consent to change the cart.
   if (!options.length && intent.dish && !intent.dishId && !intent.restaurant && !intent.restaurantId &&
-      model.provider === 'local' && ['order', 'browse'].includes(intent.action) &&
-      intent.dish.split(' ').length >= 3 && !/\b(?:no|not|without|avoid|except|free|exclude|bina|nahi)\b/i.test(raw)) {
+      !intentFromText.constraints.exclude_allergens?.length && !intentFromText.unknownRestriction &&
+      model.provider === 'local' && ['order', 'browse'].includes(intent.action)) {
     const extracted = await extractIntent(raw, intent, meta?.userKey);
     model = extracted.model;
     const term = extracted.intent.dish;
-    if (extracted.intent.action === 'browse' && term && term !== intent.dish &&
-        !inherentAllergen(term, excluded)) {
-      const retry = await tool('search_restaurants', { ...params, dish_name: term });
+    const narrowed = constraintsFor(constraints, extracted.intent.constraints);
+    const retryParams = { ...params, ...searchArgs(narrowed, quantity) };
+    applyRemainingBudget(retryParams, profile, cart);
+    if (cart?.restaurant?.id && !retryParams.restaurant_id && !retryParams.restaurant_name) retryParams.restaurant_id = cart.restaurant.id;
+    if (extracted.intent.action === 'browse' && term && term !== intent.dish && !inherentAllergen(term, excluded)) {
+      const retry = await tool('search_restaurants', { ...retryParams, dish_name: term });
       if (retry.ok) {
         options = flatten(retry).filter(row => ` ${foodKey(row.name)} `.includes(` ${term} `));
-        if (options.length) intent = extracted.intent;
+        if (options.length) intent = { ...extracted.intent, action: 'browse', constraints: narrowed };
+      }
+    } else if (extracted.intent.action === 'browse' && !term && usedCalls < 6) {
+      // Groq recognized the unmatched phrase as mood/filler, not a literal dish — retry with filters only.
+      const { dish_name: _ignored, ...filterOnly } = retryParams;
+      const retry = await tool('search_restaurants', filterOnly);
+      if (retry.ok) {
+        options = flatten(retry);
+        if (options.length) intent = { ...extracted.intent, dish: undefined, action: 'browse', constraints: narrowed };
       }
     }
   }
@@ -982,8 +993,26 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
 
   if (intent.action === 'browse') {
     rememberChoices(suggestions, quantity, constraints, false);
+    const notes: string[] = [];
+    if (Number.isFinite(profile.budget) && intentFromText.constraints.budget !== undefined && intentFromText.constraints.budget > profile.budget) {
+      notes.push(t(
+        `Note: your saved Profile budget is ${money(profile.budget)}, so only dishes up to ${money(profile.budget)} can be shown or added right now. Raise your Profile budget to ${money(intentFromText.constraints.budget)} to unlock higher-priced options.`,
+        `Note: aapka saved Profile budget ${money(profile.budget)} hai, isliye cart safety ke liye abhi sirf ${money(profile.budget)} tak ke options dikhaye hain. ${money(intentFromText.constraints.budget)} wale options ke liye Profile → Budget update kar dein.`,
+      ));
+    }
+    if (cart && cart.total > 0 && constraints.budget !== undefined) {
+      const rawMax = Math.min(Number.isFinite(profile.budget) ? profile.budget : Infinity, constraints.budget - Number(Boolean(constraints.strict_budget)));
+      if (Number.isFinite(rawMax)) {
+        const remaining = Math.max(0, rawMax - cart.total);
+        notes.push(t(
+          `Your cart already has ${money(cart.total)}, leaving ${money(remaining)} under your ${money(constraints.budget)} cap.`,
+          `Aapke cart mein pehle se ${money(cart.total)} hain, isliye ${money(constraints.budget)} limit mein ${money(remaining)} bache hain.`,
+        ));
+      }
+    }
     const heading = mealPeriod ? t(`Ideas for ${mealPeriod}\n`, `${mealPeriod} ke liye ideas\n`) : '';
-    return reply('suggestions', `${heading}${suggestions.map((row, index) => `${index + 1}. ${lineText(row, quantity)}`).join('\n')}\n\n${t('Which option would you like to add?', 'Kaunsi option cart mein add karni hai?')}`, { suggestions });
+    const noteBlock = notes.length ? `\n\n${notes.join(' ')}` : '';
+    return reply('suggestions', `${heading}${suggestions.map((row, index) => `${index + 1}. ${lineText(row, quantity)}`).join('\n')}${noteBlock}\n\n${t('Which option would you like to add?', 'Kaunsi option cart mein add karni hai?')}`, { suggestions, ...(cart ? { cart } : {}) });
   }
 
   if (cart?.restaurant?.id && cart.restaurant.id !== pick.restaurant_id) {

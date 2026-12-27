@@ -12,7 +12,7 @@ test('a conversational miss retries the same search filters without a cart mutat
   }));
   const calls:string[] = [];
   const searches:Record<string,unknown>[] = [];
-  const reply = await chat('I would fancy a plate of paneer tikka', {}, {
+  const reply = await chat('I am daydreaming about a plate of paneer tikka', {}, {
     city:'Bengaluru', diet:'veg', allergens:['peanut'], budget:500,
   }, async (name, input) => {
     calls.push(name);

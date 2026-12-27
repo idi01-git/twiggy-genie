@@ -117,28 +117,48 @@ export function wordsToNumber(value: string, colloquial = false): number {
 const currency = '(?:₹|\\brs\\.?|\\binr\\b)';
 const currencyWord = '(?:rupees?|rupaye|rupay|rs\\.?|inr)';
 const inclusiveTail = '(?:\\s+including (?:everything|all|taxes|delivery|fees|charges))?';
-const capPrefix = '(?:no more than|not more than|up to|at most|max(?:imum)?(?: of)?|under|below|less than|within|budget(?: cap)?(?: (?:is|of|to))?|keep (?:the |my )?(?:total |bill |order )?(?:under|below|less than|within|at most|up to)|(?:change|raise|revise|set|increase|lower) (?:my |the |meal )?(?:budget|cap)(?: to)?|i said)';
-const hindiCap = '(?:ke (?:andar|neeche|niche)|se (?:kam|zyada nahi)|tak)';
+const capPrefix = '(?:no more than|not more than|up to|at most|max(?:imum)?(?: of)?|under|below|less than|within|budget(?: cap)?(?: (?:is|was|of|to|hai))?|cap(?: (?:is|was|of|to|hai))?|limit(?: (?:is|was|of|to|hai))?|keep (?:the |my )?(?:total |bill |order )?(?:under|below|less than|within|at most|up to)|(?:change|raise|revise|set|increase|lower) (?:my |the |meal )?(?:budget|cap|limit)(?: to)?|i said)';
+const hindiCap = '(?:ke (?:andar|neeche|niche)|se (?:kam|zyada nahi)|tak|wale|waale|wali|waali|wala|waala|vale|vala)';
 const amountBoundary = '(?![\\p{L}\\d]|[.,]\\d|\\s*(?:[-–—]|to|se)\\s*\\d|\\s*(?:minutes?|mins?|minit|hours?|hrs?|ghant[ae]|people|persons?|friends?|guests?|portions?|plates?|servings?)\\b)';
 const forPriceAmount = '(?:[5-9]\\d|\\d{3,}(?:,\\d{2,3})*)';
 const budgetPattern = new RegExp(
   `\\b(?<prefix>${capPrefix})\\s*(?:${currency}\\s*)?(?<prefixed>${numericAmount})${amountBoundary}(?:\\s+${currencyWord}\\b)?${inclusiveTail}` +
   `|(?:${currency}\\s*|\\b)(?<postfixed>${numericAmount})${amountBoundary}(?:\\s+${currencyWord}\\b)?\\s+(?<suffix>${hindiCap})\\b` +
-  `|\\b(?<budgetTagged>${numericAmount})${amountBoundary}\\s+budget\\b` +
+  `|\\b(?<budgetTagged>${numericAmount})${amountBoundary}\\s+(?:budget|cap|limit)\\b` +
   `|\\bfor\\s+(?:${currency}\\s*)?(?<forPrice>${forPriceAmount})${amountBoundary}(?:\\s+${currencyWord}\\b)?` +
   `|${currency}\\s*(?<withSymbol>${numericAmount})${amountBoundary}${inclusiveTail}` +
   `|\\b(?<withUnit>${numericAmount})\\s+${currencyWord}\\b${inclusiveTail}`,
-  'iu',
+  'giu',
 );
 const rejectedBudgetTail = new RegExp(`^\\s*,?\\s*(?:not|nahi|instead of)\\s*(?:${currency}\\s*)?${numericAmount}${amountBoundary}(?:\\s+${currencyWord}\\b)?`, 'iu');
 const correctionBudgetTail = new RegExp(`^\\s*,?\\s*(?:no,?\\s*wait|wait,?\\s*no|no,?\\s*actually|actually|sorry,?\\s*i\\s+mean(?:t)?|nahi,?\\s*ruko)\\s*(?:under|below|up to|at most|max(?:imum)?|to)?\\s*(?:${currency}\\s*)?(?<corrected>${numericAmount})${amountBoundary}(?:\\s+${currencyWord}\\b)?`, 'iu');
+const contrastBeforeBudget = /\b(?:par|lekin|magar|but|actually|instead|ab|now|change|raise|revise|switch|increase|make it)\b/i;
 
 export function findBudget(text: string) {
-  const match = budgetPattern.exec(text);
-  if (!match?.groups) return undefined;
+  const all = [...text.matchAll(budgetPattern)];
+  if (!all.length) return undefined;
+  let chosen = all[0];
+  let matchedSpans: string[] = [chosen[0]];
+  // When user states an earlier cap and then pivots ("cap 215 hai par 500 wale options dikhao"),
+  // prefer the newer budget after the contrast marker while preserving "I said ₹300, not ₹3,000".
+  for (let i = 1; i < all.length; i++) {
+    const prev = all[i - 1];
+    const curr = all[i];
+    const prevEnd = (prev.index ?? 0) + prev[0].length;
+    const between = text.slice(prevEnd, curr.index ?? prevEnd);
+    if (rejectedBudgetTail.test(between + curr[0])) continue;
+    const currRaw = curr.groups?.prefixed ?? curr.groups?.postfixed ?? curr.groups?.budgetTagged ?? curr.groups?.forPrice ?? curr.groups?.withSymbol ?? curr.groups?.withUnit ?? '';
+    const prevRaw = prev.groups?.prefixed ?? prev.groups?.postfixed ?? prev.groups?.budgetTagged ?? prev.groups?.forPrice ?? prev.groups?.withSymbol ?? prev.groups?.withUnit ?? '';
+    if (contrastBeforeBudget.test(between) || (/\b(?:cap|was|pehle|earlier)\b/i.test(prev[0]) && currRaw !== prevRaw)) {
+      chosen = curr;
+      matchedSpans.push(curr[0]);
+    }
+  }
+  const match = chosen;
+  if (!match.groups) return undefined;
   const { prefix, suffix, prefixed, postfixed, budgetTagged, forPrice, withSymbol, withUnit } = match.groups;
   const rawMatch = match[0];
-  const rest = text.slice(match.index + rawMatch.length);
+  const rest = text.slice((match.index ?? 0) + rawMatch.length);
   const corrected = correctionBudgetTail.exec(rest);
   if (corrected?.groups?.corrected) {
     const amount = wordsToNumber(corrected.groups.corrected, true);
@@ -146,7 +166,7 @@ export function findBudget(text: string) {
       const strict = /\b(?:under|below|less than)\b/i.test(corrected[0]) ? true
         : /\b(?:up to|at most|max)\b/i.test(corrected[0]) ? false
           : /^(?:under|below|less than|keep (?:the |my )?(?:total |bill |order )?(?:under|below|less than)|ke (?:andar|neeche|niche)|se kam)$/.test(prefix ?? suffix ?? '');
-      return { match: rawMatch + corrected[0], amount, strict, includingEverything: false };
+      return { match: rawMatch + corrected[0], matches: [...matchedSpans, rawMatch + corrected[0]], amount, strict, includingEverything: false };
     }
   }
   const rejected = rejectedBudgetTail.exec(rest);
@@ -155,6 +175,7 @@ export function findBudget(text: string) {
   const strict = /^(?:under|below|less than|keep (?:the |my )?(?:total |bill |order )?(?:under|below|less than)|ke (?:andar|neeche|niche)|se kam)$/.test(prefix ?? suffix ?? '');
   return {
     match: rejected ? rawMatch + rejected[0] : rawMatch,
+    matches: rejected ? [...matchedSpans, rawMatch + rejected[0]] : matchedSpans,
     amount,
     strict,
     includingEverything: /including (?:everything|all|taxes|delivery|fees|charges)/i.test(rawMatch),

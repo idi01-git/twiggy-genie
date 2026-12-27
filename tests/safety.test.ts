@@ -396,4 +396,26 @@ test('strict-judge regression: regional/medical allergies, strict-under wording,
   assert.equal(kuchh.constraints.budget, 400);
   assert.equal(kuchh.constraints.strict_budget, true);
   assert.ok(parseIntent('Order D2103, moongphali nahi').constraints.exclude_allergens?.includes('peanut'));
+
+  // Smart context: raising conversational budget from ₹215 -> ₹500 works without getting stuck on ₹215
+  assert.equal(parseIntent('500 wale options dikhao').quantity, undefined);
+  assert.equal(parseIntent('500 wale options dikhao').constraints.budget, 500);
+  assert.equal(parseIntent('cap 215 hai par 500 wale options dikhao').constraints.budget, 500);
+  assert.equal(parseIntent('I am kind of in the mood for something crispy and savory like masala dosa').dish, 'masala dosa');
+  assert.equal(parseIntent('order dosa and idli').ambiguous, true);
+
+  const ctxTok = await issue({ ...veg, allergens: [], budget: 500 });
+  await chat(ctxTok, 'show me spicy under 215');
+  const raised = await chat(ctxTok, '500 wale options dikhao');
+  assert.equal(raised.kind, 'suggestions');
+  assert.ok((raised.suggestions ?? []).some((s: { price: number }) => s.price > 215));
+
+  // Saved profile cap ₹215 is never bypassed by chat, yet Genie explains why & guides user to Profile
+  const profCap = await issue({ ...veg, allergens: [], budget: 215 });
+  const capped = await chat(profCap, 'cap 215 hai par 500 wale options dikhao');
+  assert.equal(capped.kind, 'suggestions');
+  assert.ok((capped.suggestions ?? []).every((s: { price: number }) => s.price <= 215));
+  assert.match(capped.reply, /Profile budget/i);
+  assert.match(capped.reply, /₹215/);
+  assert.match(capped.reply, /₹500/);
 });

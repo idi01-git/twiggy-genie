@@ -123,7 +123,7 @@ export function dishDietConflict(dishText: string, activeDiet?: Diet): 'nonveg' 
 }
 
 const restaurantPattern = /\b(?:from|at)\s+(?!dairy\b|milk\b|peanuts?\b|nuts?\b|eggs?\b|gluten\b|soy\b|shellfish\b|wheat\b|moongfali\b|badam\b|kaju\b)([\p{L}\d][\p{L}\d &'’.-]*?)(?=\s*[,!?]|\s+(?:where|please|whatever|and|under|below|within|for|in|without|no|with)\b|$)/iu;
-const hinglishPattern = /\b(?:mujhe|humein|chahiye|kuch|teekha|tikha|halka|moongfali|mungfali|and[ae]|bina|ke andar|se kam|khaana|khana|haan|nahi|nahin|waala|wala|kar do|kardo|karo|dila do|de do|mangwa|bhejo|dikhao|ruk jao|kitna|bata|batao|badlo|hata|dhai|dedh|sau|hazaar|aadhe|bees|tees|pandrah|bhai|yaar|aur|ek|teen|pyaaz|lehsun|suit|koi|milega|agar|badh|do\s+(?:sau|hazaar|plate|minute|min|ghante|log|baar|bar))\b|[\u0900-\u097F]/iu;
+const hinglishPattern = /\b(?:mujhe|humein|chahiye|kuch|kuchh|teekha|tikha|halka|meetha|mithai|moongfali|mungfali|and[ae]|bina|ke andar|ke niche|ke neeche|se kam|khaana|khana|haan|nahi|nahin|nhi|nai|waala|wala|waale|wale|waali|wali|kar do|kardo|karo|dila do|de do|mangwa|bhejo|dikhao|dikha|ruk jao|kitna|bata|batao|badlo|hata|dhai|dedh|sau|hazaar|aadhe|bees|tees|pandrah|bhai|yaar|aur|ek|teen|pyaaz|lehsun|suit|koi|milega|agar|badh|achha|accha|acha|mast|badhiya|badiya|khila|khilao|nashta|chalega|sasta|sasti|saste|mehenga|mehnga|do\s+(?:sau|hazaar|plate|minute|min|ghante|log|baar|bar))\b|[\u0900-\u097F]/iu;
 
 export function parseIntent(raw: string): Intent {
   const normalized = normalizeMessage(raw);
@@ -197,11 +197,14 @@ export function parseIntent(raw: string): Intent {
     queryText = queryText.replace(/\b(?:only if|if)\s+(?:it\s+)?arrives?\s*/gi, ' ');
   }
 
-  // Natural & Indian numerical budget extraction
+  // Natural & Indian numerical budget extraction (strips earlier overridden caps like "cap 215 hai par 500 wale")
   const budget = findBudget(queryText);
   if (budget) {
     constraints.budget = budget.amount;
     constraints.strict_budget = budget.strict;
+    for (const span of budget.matches ?? [budget.match]) {
+      queryText = queryText.replace(span, ' ');
+    }
     queryText = queryText.replace(budget.match, ' ');
   }
   // Remove standalone "budget cross mat karna" so it stays a reminder, not a dish query
@@ -325,7 +328,7 @@ export function parseIntent(raw: string): Intent {
     new RegExp(`\\b(?:make (?:it|that|them)|(?:set|change|update)\\s+(?:the )?(?:quantity|it|that|them))\\s+(?:to\\s+)?(-?${count})\\b`, 'i'),
     new RegExp(`\\b(${count})\\s+(?:kar\\s*do|kardo|hi chahiye|hi)\\b`, 'i'),
     new RegExp(`\\bfor\\s+(${count})\\s*(?:people|persons?|friends?|guests?|portions?|plates?)\\b`, 'i'),
-    new RegExp(`(?:^|\\b(?:order|give me|get me|add|want|need|only|just|sirf|mujhe)\\s+)(?:x\\s*)?(-?${count})\\b`, 'i'),
+    new RegExp(`(?:^|\\b(?:order|give me|get me|add|want|need|only|just|sirf|mujhe)\\s+)(?:x\\s*)?(-?${count})\\b(?!\\s*(?:wale|waale|wali|waali|wala|waala|vale|vala|₹|rs\\.?|inr|rupees?|rupaye|tak|ke\\s+(?:andar|neeche|niche)|se\\s+kam|budget|cap|limit|options?)\\b)`, 'i'),
     new RegExp(`\\b(?:qty|quantity)\\s*(?:[:=]|of|to)?\\s*(-?${count})\\b|\\bx\\s*(-?${count})\\b|\\b(${count})\\s*x\\b`, 'i'),
   ];
   const lineQuantity = new RegExp(`\\b(?:make|set|change)\\s+(?:the\\s+)?([\\p{L}][\\p{L}\\d -]+?)\\s+(?:to\\s+)?(${count})\\b`, 'iu').exec(queryText);
@@ -377,22 +380,26 @@ export function parseIntent(raw: string): Intent {
   // Remove contractions (i'm, what's, don't, etc.) and conversational Hindi/English fillers before extracting dish name
   const core = queryText
     .replace(/\b(?:i'm|i'd|i'll|i've|we're|it's|that's|what's|don't|doesn't|didn't|can't|won't|wouldn't|shouldn't|couldn't)\b/g, ' ')
-    .replace(/\b(?:i would like|i'd like|i want|i need|can i get|could i get|can you get|can you|could you|please get|get me|give me|gimme|i am|whatever (?:they|you) recommend|you recommend|from (?:my|the) cart|to (?:my|the) cart|for (?:the )?(?:office|lunch|dinner|breakfast|brunch|snack|me|everyone)|(?:that )?arrives?|delivered|delivery|works for me|one of|(?:portions?|pieces?|servings?|plates?) of|as a|my friend eats [\p{L}]+|order kar do|order kardo|order karo|add kar do|add kardo|add karo|mangwa do|mangwa de|bhej do|dila do|kar do|kardo|karo|bas total bata|total batao|total bata|confirm nahi karna|including everything|something else|same restaurant|last time)\b/gu, ' ')
-    .replace(/\b(?:make (?:it|that|them)|change (?:it|that|quantity)|set (?:it|that|quantity)|make|just|only|order|add|want|please|show|list|browse|menu|find|me|my|i|we|am|is|are|was|were|be|been|have|has|had|do|does|did|will|would|could|should|what|which|who|when|where|how|on|in|at|from|of|to|for|with|about|but|yet|the|a|an|some|something|anything|nice|good|tasty|delicious|options?|recommend|suggestions?|suggest|cuisine|food|meal|lunch|dinner|breakfast|brunch|snack|restaurant|servings?|portions?|plates?|items?|really|today|now|that|this|these|those|available|keep|total|budget|limit|under|below|within|not|no|yes|yep|yeah|ok|okay|actually|wait|sorry|bhai|yaar|mujhe|humein|chahiye|kuch|khana|khaana|wala|waala|bhejo|dikhao|dikha|kya|hai|hain|hoon|mein|me|ke|ka|ki|se|par|lekin|magar|aur|ya|bata|batao|kar|bas|sirf|haan|nahi|nahin|mat|pl[sz])\b/g, ' ')
+    .replace(/\b(?:i would like|i'd like|i want|i need|can i get|could i get|can you get|can you|could you|please get|get me|give me|gimme|i am|in the mood for|kind of|sort of|whatever (?:they|you) recommend|you recommend|from (?:my|the) cart|to (?:my|the) cart|for (?:the )?(?:office|lunch|dinner|breakfast|brunch|snack|me|everyone)|(?:that )?arrives?|delivered|delivery|works for me|one of|(?:portions?|pieces?|servings?|plates?) of|as a|my friend eats [\p{L}]+|order kar do|order kardo|order karo|add kar do|add kardo|add karo|mangwa do|mangwa de|bhej do|dila do|khila do|khila de|bata do|bata de|dikha do|dikha de|kar do|kardo|karo|bas total bata|total batao|total bata|confirm nahi karna|including everything|something else|same restaurant|last time|comfort food)\b/gu, ' ')
+    .replace(/\b(?:make (?:it|that|them)|change (?:it|that|quantity)|set (?:it|that|quantity)|make|just|only|order|add|want|need|please|show|list|browse|menu|find|me|my|i|we|am|is|are|was|were|be|been|have|has|had|do|does|did|will|would|could|should|what|which|who|when|where|how|on|in|at|from|of|to|for|with|about|but|yet|like|kind|mood|fancy|feel|feeling|starving|hungry|craving|surprise|warm|hot|cold|crispy|crunchy|savory|savoury|tangy|tasty|yummy|delicious|nice|good|great|best|top|popular|better|cheaper|healthy|filling|heavy|quick|fast|fresh|comfort|cap|limit|was|then|now|also|too|very|really|super|extra|the|a|an|some|something|anything|everything|nothing|options?|recommend|suggestions?|suggest|cuisine|food|meal|lunch|dinner|breakfast|brunch|snack|restaurant|servings?|portions?|plates?|items?|today|that|this|these|those|available|keep|total|budget|under|below|within|not|no|yes|yep|yeah|ok|okay|actually|wait|sorry|bhai|yaar|bro|boss|mujhe|humein|chahiye|kuch|kuchh|achha|accha|acha|achhi|acchi|badiya|badhiya|mast|zabardast|shandar|khila|khilao|chalega|chlega|chalegi|nashta|nasta|khana|khaana|wala|waala|wale|waale|wali|waali|vale|vala|bhejo|dikhao|dikha|kya|hai|hain|hoon|mein|me|ke|ka|ki|ko|pe|se|par|lekin|magar|aur|ya|bata|batao|kar|de|bas|sirf|haan|nahi|nahin|nhi|nai|na|mat|ab|pehle|toh|hi|bhi|koi|pl[sz])\b/g, ' ')
     .replace(/[^\p{L}\d&+]+/gu, ' ').trim().replace(/\s+/g, ' ');
-  const dish = core.replace(/^(?:and|of|to|for|with|but|it|one|more)\s+|\s+(?:and|of|to|for|with|but|it|one|more)$/g, '');
-  if (dish && !/^(?:and|of|to|for|with|but|it|waqt|later|wait|hold on|one|two|three|more|m|s|t|re|ve|ll|d|kar|karo|do|de|hai|hoon|mein|me)$/.test(dish)) {
+  const dish = core.replace(/^(?:and|or|of|to|for|with|but|it|one|more)\s+|\s+(?:and|or|of|to|for|with|but|it|one|more)$/g, '').replace(/\s+\b(?:and|or)\b\s+/g, ' ').trim();
+  if (dish && !/^(?:and|or|of|to|for|with|but|it|waqt|later|wait|hold on|one|two|three|more|m|s|t|re|ve|ll|d|kar|karo|do|de|hai|hoon|mein|me)$/.test(dish)) {
     intent.dish = foodKey(dish);
   }
   if (['order', 'set'].includes(intent.action) && intent.lessSpicy && !intent.dish && !intent.dishId && !intent.choiceIndex) intent.action = 'swap';
   if (intent.action === 'order' && !intent.dish && !intent.dishId && !intent.cuisine && !intent.restaurant && !intent.restaurantId && !intent.repeatRestaurant && Object.keys(constraints).length) {
-    intent.action = /\b(?:something|anything|kuch|food|meal|lunch|dinner|breakfast|order|get me|mangwa|khana)\b/.test(text) ? 'order' : 'constraints';
+    intent.action = /\b(?:something|anything|kuch|kuchh|food|meal|lunch|dinner|breakfast|order|get me|mangwa|khana|khila)\b/.test(text) ? 'order' : 'constraints';
   }
   if (intent.doNotOrder || (/[?]$/.test(normalized) && /\b(?:do you|is there|are there|what|how much)\b/.test(normalized))) {
     intent.action = 'browse';
   }
   if (/\b(?:wait|hold on|ruk jao)\b/.test(text) && /^(?:yes|haan|ha)\b/.test(normalized)) intent.ambiguous = true;
-  if (intent.dish && /\b(?:and|or)\b/.test(intent.dish)) intent.ambiguous = true;
+  // Only flag "and"/"or" as ambiguous when an ordering verb pairs two concrete dish nouns (e.g. "order dosa and idli"),
+  // never on descriptive phrases like "crispy and savory" or "hot and spicy".
+  if (intent.action === 'order' && /\b(?:order|add)\b/.test(text) && /\b(?:dosa|idli|vada|biryani|paneer|rice|noodles|paratha|dal|curry|soup|salad|khichdi|brownie|chikki|naan|roti|pav bhaji|chicken|mutton|egg)\b\s+(?:and|or)\s+\b(?:dosa|idli|vada|biryani|paneer|rice|noodles|paratha|dal|curry|soup|salad|khichdi|brownie|chikki|naan|roti|pav bhaji|chicken|mutton|egg)\b/i.test(text)) {
+    intent.ambiguous = true;
+  }
   if (/\b(?:multiple|different)\s+(?:dishes|items)\b/.test(text)) intent.ambiguous = true;
   return intent;
 }
