@@ -4,6 +4,18 @@ Order a meal with a budget, a delivery time, and dietary constraints. Try **“S
 
 [Architecture](ARCHITECTURE.md) · [40-case report](reports/final/summary.md) · [Redacted traces](reports/final/cases.jsonl) · [Safety tests](tests/mcp.test.ts)
 
+### Groq setup
+
+For the optional language fallback, copy `.env.example` to `.env` and fill these three settings locally. Never commit the key or expose it to the frontend.
+
+```dotenv
+GENIE_API_KEY=
+GENIE_MODEL=openai/gpt-oss-20b
+GENIE_BASE_URL=https://api.groq.com/openai/v1
+```
+
+Run `npm run build` followed by `node --env-file=.env --import tsx src/server.ts`. An unclear food request can send just the current message to Groq. Use synthetic data. The response can propose a literal search term only. Genie uses its local clarification path on timeouts, invalid output or rate limits. The single server process allows up to 12 attempts per minute and 500 per 24-hour window, reset on restart. These counters do not enforce an account spending limit. The chat response's `model` field identifies the selected route. Token counts indicate a provider response, and `fallback: true` indicates a failed or rejected result.
+
 ![A dosa, paneer tikka and chutneys](public/food.webp)
 
 ## Run locally

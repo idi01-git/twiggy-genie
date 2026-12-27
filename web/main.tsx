@@ -345,7 +345,7 @@ function App() {
         </div>
         <footer className="site-footer">
           <span>Twiggy Genie</span>
-          <p>Demo experience · Simulated orders and delivery</p>
+          <p>Simulated orders · Unclear food requests may be sent to Groq. Avoid personal details.</p>
         </footer>
       </main>
       {pane === 'cart' && <Modal title="Cart" onClose={() => setPane(null)}><CartPanel cart={cart} busy={unavailable} onSend={sendFromPane} /></Modal>}

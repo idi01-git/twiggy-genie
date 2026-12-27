@@ -10,22 +10,39 @@ export interface ModelInfo {
 
 export const localModel: ModelInfo = { provider: 'local', id: 'genie-intent-v1' };
 
+// Single-process demo. Exhausting the shared inference allowance leaves local ordering available.
+let calls = 0;
+let windowStart = Date.now();
+let recent = 0;
+let minuteStart = Date.now();
+
 export async function extractIntent(
   text: string,
   intent: Intent,
 ): Promise<{ intent: Intent; model: ModelInfo }> {
   const id = process.env.GENIE_MODEL;
   const key = process.env.GENIE_API_KEY ?? process.env.OPENAI_API_KEY;
-  if (!id || !key) return { intent, model: localModel };
+  if (!id || !key || text.length > 400 || /@|https?:\/\/|\d{6}|\b(?:gsk_|sk-|twg_)/i.test(text)) {
+    return { intent, model: localModel };
+  }
+  const now = Date.now();
+  if (now - windowStart >= 86_400_000) { calls = 0; windowStart = now; }
+  if (now - minuteStart >= 60_000) { recent = 0; minuteStart = now; }
+  if (calls >= 500 || recent >= 12) return { intent, model: localModel };
+  calls++;
+  recent++;
   const model: ModelInfo = { provider: 'openai-compatible', id };
   const baseUrl = (process.env.GENIE_BASE_URL ?? process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1').replace(/\/+$/, '');
   try {
     const response = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
+      redirect: 'error',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(4500),
       body: JSON.stringify({
         model: id,
+        max_completion_tokens: 384,
+        ...(id === 'openai/gpt-oss-20b' ? {reasoning_effort: 'low'} : {}),
         messages: [
           {
             role: 'system',
