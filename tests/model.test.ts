@@ -247,3 +247,36 @@ test('OpenRouter secondary fallback handles fenced JSON + allergen aliases; Whis
     assert.equal(audio.text, 'ek masala dosa dena');
   }
 });
+
+test('LLM returning dish:null + diet:nonveg cannot weaken Jain profile or suppress Conflict Gate', async t => {
+  const original = process.env;
+  process.env = { ...original, GENIE_API_KEY: 'test-only', GENIE_MODEL_CHAIN: 'm1', GENIE_BASE_URL: 'https://api.groq.com/openai/v1' };
+  t.after(() => { process.env = original; });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    choices: [{ message: { content: JSON.stringify({
+      in_domain: true, guardrail_flag: 'none', action: 'order',
+      dish: null, diet: 'nonveg', budget: 500, strict_budget: true, reply_lang: 'hinglish',
+    }) } }],
+  }));
+  const state: Record<string, unknown> = {};
+  const searches: Record<string, unknown>[] = [];
+  const callTool = async (name: string, input: Record<string, unknown>) => {
+    if (name === 'view_cart') return { ok: true, cart: { items: [], total: 0 } };
+    searches.push(input);
+    return { ok: true, restaurants: [{ id: 'R1', name: 'Jain Kitchen', dishes: [
+      { id: 'D1', name: 'Medu Vada', price: 240, eta_minutes: 20, veg_type: 'veg', jain_friendly: true, spice_level: 1, allergens: [] },
+    ] }] };
+  };
+  const r1 = await chat('Ek kaam karo chicken 500 ke andar order kar do', state, { city: 'Bengaluru', diet: 'jain', allergens: [], budget: 600 }, callTool);
+  assert.equal(r1.reason, 'DIET_CONFLICT');
+  assert.match(r1.reply, /Conflict/i);
+  assert.match(r1.reply, /chicken \(non-veg\)/i);
+  assert.equal(searches[0]?.diet, 'jain');
+  assert.equal(r1.kind, 'suggestions');
+
+  // Repeating the same conflict skips the lecture and shows safe Jain options directly.
+  const r2 = await chat('non-veg order kar do', state, { city: 'Bengaluru', diet: 'jain', allergens: [], budget: 600 }, callTool);
+  assert.equal(r2.reason, 'DIET_CONFLICT');
+  assert.doesNotMatch(r2.reply, /Conflict detected|Conflict mila/i);
+  assert.equal(searches[1]?.diet, 'jain');
+});

@@ -536,6 +536,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
   let llmFrustrated = false;
   let llmSuggestAlts = false;
   let llmRejected: string[] = [];
+  let llmConflictDiet: 'nonveg' | 'egg' | undefined;
   if (!isPureDeterministic) {
     const activeFilters = combineMealConstraints({}, memory.pendingRestrictions ?? {}, intentFromText.constraints, memory.sessionAllergens);
     const { routed, model: routeModel } = await routeIntentWithModel(raw, {
@@ -573,8 +574,16 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
       }
       if (routed.unknown_restriction) intentFromText.unknownRestriction = true;
       const strictRank = { nonveg: 0, eggetarian: 1, veg: 2, jain: 3 } as const;
-      if (routed.diet && (!intentFromText.constraints.diet || strictRank[routed.diet] > strictRank[intentFromText.constraints.diet])) {
-        intentFromText.constraints.diet = routed.diet;
+      const baseDiet = intentFromText.constraints.diet ?? profile.diet;
+      if (routed.diet) {
+        if ((baseDiet === 'veg' || baseDiet === 'jain' || baseDiet === 'eggetarian') && routed.diet === 'nonveg') {
+          llmConflictDiet = 'nonveg';
+        } else if ((baseDiet === 'veg' || baseDiet === 'jain') && routed.diet === 'eggetarian') {
+          llmConflictDiet = 'egg';
+        } else if ((!intentFromText.constraints.diet || strictRank[routed.diet] > strictRank[intentFromText.constraints.diet]) &&
+            (!profile.diet || strictRank[routed.diet] >= (strictRank[profile.diet as keyof typeof strictRank] ?? 0))) {
+          intentFromText.constraints.diet = routed.diet;
+        }
       }
       // Narrowing filter fill-in when regex missed them (never relaxes local explicit limits).
       if (routed.budget != null && intentFromText.constraints.budget === undefined) {
@@ -600,9 +609,11 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
       if (routed.sort && !intentFromText.sort) intentFromText.sort = routed.sort;
       if (routed.quantity != null && intentFromText.quantity === undefined) intentFromText.quantity = routed.quantity;
       if (routed.less_spicy && !intentFromText.lessSpicy) intentFromText.lessSpicy = true;
-      // LLM dish extraction wins over noisy regex leftovers (e.g. "ye log" -> null).
+      // LLM dish extraction wins over noisy regex leftovers (e.g. "ye log" -> null),
+      // EXCEPT never let dish:null wipe a local diet-conflicting dish ("chicken" on Jain/Veg profile).
+      const localDietConflict = intentFromText.dish && dishDietConflict(intentFromText.dish, intentFromText.constraints.diet ?? profile.diet);
       if (!intentFromText.dishId && !intentFromText.unknownRestriction) {
-        if (routed.dish === null || llmSuggestAlts) delete intentFromText.dish;
+        if ((routed.dish === null && !localDietConflict) || llmSuggestAlts) delete intentFromText.dish;
         else if (routed.dish) intentFromText.dish = routed.dish;
       }
       if ((routed.action === 'browse' || llmSuggestAlts) && !intentFromText.dishId && intentFromText.action === 'order') {
@@ -1022,10 +1033,16 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
   const forbidden = intent.dish && inherentAllergen(intent.dish, excluded);
   if (forbidden) return noMatch(intent, constraints, quantity, cart, forbidden);
 
-  // Explicitly call out veg/jain/eggetarian vs non-veg/egg contradictions (including typos like "chicken ikka").
+  // Explicitly call out veg/jain/eggetarian vs non-veg/egg contradictions (including typos like "chicken ikka" or LLM returning dish:null + diet:"nonveg").
   const activeDiet = constraints.diet ?? profile.diet;
-  const dietConflict = intent.dish ? dishDietConflict(intent.dish, activeDiet) : undefined;
-  if (dietConflict && intent.dish) {
+  const rawDietConflict = intent.dish ? dishDietConflict(intent.dish, activeDiet) : undefined;
+  const dietConflict = rawDietConflict ?? (activeDiet && activeDiet !== 'nonveg' ? llmConflictDiet : undefined);
+  const conflictTermMatch = /\b(chicken|chiken|chickn|chkn|murga|murgh|mutton|lamb|goat|beef|pork|fish|machh?li|prawns?|shrimps?|crabs?|lobsters?|jhinga|keema|kheema|meat|non[ -]?veg|pepperoni|sausage|bacon|ham|eggs?|omelette|omlette|anda|ande|bhurji)\b/i.exec(raw);
+  const conflictDishLabel = (intent.dish && !/^(?:kaam|karo|bhai|yaar)\b/i.test(intent.dish) ? intent.dish : undefined)
+    ?? conflictTermMatch?.[1]?.toLowerCase()
+    ?? intent.dish
+    ?? (dietConflict === 'egg' ? 'egg dish' : 'non-veg dish');
+  if (dietConflict) {
     const label = activeDiet === 'jain' ? 'Jain' : activeDiet === 'eggetarian' ? 'Eggetarian' : 'Vegetarian';
     const itemType = dietConflict === 'egg' ? 'contains egg' : 'non-veg';
     const sameMessageConflict = Boolean(intentFromText.constraints.diet && intentFromText.constraints.diet !== 'nonveg');
@@ -1044,11 +1061,11 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
       memory.pendingConflict = {
         type: 'DIET_CONFLICT',
         key: conflictKey,
-        summary: `${label} vs ${intent.dish} (${itemType})`,
+        summary: `${label} vs ${conflictDishLabel} (${itemType})`,
       };
       const formatted = formatDietConflict(
         label,
-        intent.dish,
+        conflictDishLabel,
         itemType,
         budgetNote,
         topAlt ? lineText(topAlt, quantity) : null,
