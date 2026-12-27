@@ -238,7 +238,7 @@ app.post('/api/chat',async(req,res) => {
       trace.push(item);
       if (stream) send(res,'tool',item);
       return value;
-    });
+    }, {userKey:createHash('sha256').update(user).digest('hex').slice(0,16)});
     const response = safe({...result,trace});
     state.lastReview = result.preview ? message_id : null;
     db.exec('BEGIN IMMEDIATE');

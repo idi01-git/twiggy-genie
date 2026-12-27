@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Express, Response } from 'express';
 import { z } from 'zod';
+import { authenticate } from './auth.js';
 import { groupMenu, groupRestaurants, stageGroup, unstageGroup, validateGroupLines } from './commerce.js';
 
 const groupLifetime = 2 * 60 * 60 * 1000;
@@ -259,10 +260,10 @@ export function registerGroups(app: Express, db: DatabaseSync) {
     res.flushHeaders();
     let last = '';
     const send = () => {
-      if (res.destroyed) return;
+      if (res.destroyed || authenticate(req) !== userId) { res.end(); return; }
       try {
         const snapshot = view(findGroup(id, userId), userId);
-        const signature = JSON.stringify([snapshot.version, snapshot.status, snapshot.staged, snapshot.total]);
+        const signature = JSON.stringify([snapshot.version, snapshot.status, snapshot.staged, snapshot.total, snapshot.restaurant?.is_open]);
         if (signature !== last) {
           last = signature;
           res.write('event: group\ndata: ' + JSON.stringify(snapshot) + '\n\n');

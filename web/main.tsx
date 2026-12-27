@@ -188,6 +188,14 @@ function App() {
     void loadContext(session.current);
   }
 
+  async function toggleFavourite(dishId: string, currentlyStarred: boolean) {
+    try {
+      if (currentlyStarred) await api(`favourites/${dishId}`, 'DELETE', {});
+      else await api('favourites', 'POST', { dish_id: dishId });
+      void loadContext(session.current);
+    } catch { /* non-blocking UI helper */ }
+  }
+
   async function signIn(mode: 'login' | 'signup', email: string, password: string) {
     const profile = account?.profile;
     const signupProfile = mode === 'signup' && profile
@@ -275,15 +283,20 @@ function App() {
                                 <p className="reply-text">{result.reply}</p>
                                 <VerifiedChecks result={result} />
                                 {result.suggestions && result.suggestions.length > 0 && <div className="dish-list">
-                                  {result.suggestions.map(dish => (
-                                    <DishCard
-                                      key={dish.dish_id}
-                                      dish={dish}
-                                      selectable={latest}
-                                      disabled={unavailable}
-                                      onSelect={() => void send('Add ' + dish.dish_id)}
-                                    />
-                                  ))}
+                                  {result.suggestions.map(dish => {
+                                    const starred = Boolean(context?.favourites?.some(fav => fav.dish_id === dish.dish_id));
+                                    return (
+                                      <DishCard
+                                        key={dish.dish_id}
+                                        dish={dish}
+                                        selectable={latest}
+                                        disabled={unavailable}
+                                        starred={starred}
+                                        onSelect={() => void send('Add ' + dish.dish_id)}
+                                        onToggleStar={() => void toggleFavourite(dish.dish_id, starred)}
+                                      />
+                                    );
+                                  })}
                                 </div>}
                                 {latest && result.preview && <Checkout preview={result.preview} stale={cart != null && result.preview.cart.version !== cart.version} disabled={unavailable} onSend={send} />}
                                 {result.order && <div aria-live="polite"><OrderSummary order={orders.find(o => o.id === result.order?.id) ?? result.order} onOpen={() => setPane('orders')} /></div>}

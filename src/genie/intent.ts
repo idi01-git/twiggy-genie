@@ -114,7 +114,7 @@ export function dishDietConflict(dishText: string, activeDiet?: Diet): 'nonveg' 
   return undefined;
 }
 
-const restaurantPattern = /\b(?:from|at)\s+([\p{L}\d][\p{L}\d &'’.-]*?)(?=\s*[,!?]|\s+(?:where|please|whatever|and|under|below|within|for|in|without|no|with)\b|$)/iu;
+const restaurantPattern = /\b(?:from|at)\s+(?!dairy\b|milk\b|peanuts?\b|nuts?\b|eggs?\b|gluten\b|soy\b|shellfish\b|wheat\b|moongfali\b|badam\b|kaju\b)([\p{L}\d][\p{L}\d &'’.-]*?)(?=\s*[,!?]|\s+(?:where|please|whatever|and|under|below|within|for|in|without|no|with)\b|$)/iu;
 const hinglishPattern = /\b(?:mujhe|humein|chahiye|kuch|teekha|tikha|halka|moongfali|mungfali|and[ae]|bina|ke andar|se kam|khaana|khana|haan|nahi|nahin|waala|wala|kar do|kardo|karo|mangwa|dila do|bhejo|dikhao|ruk jao|kitna|bata|batao|badlo|hata|dhai|dedh|sau|hazaar|aadhe|bees|tees|pandrah|bhai|yaar|aur|ek|do|teen|pyaaz|lehsun|suit|koi|milega|agar|badh)\b|[\u0900-\u097F]/iu;
 
 export function parseIntent(raw: string): Intent {
@@ -204,10 +204,10 @@ export function parseIntent(raw: string): Intent {
   queryText = queryText.replace(new RegExp(`\\binstead of\\s+(?:${count})\\b`, 'gi'), ' ');
 
   // A named variant such as Veg Hakka Noodles should keep its name intact.
-  // First strip negated diet declarations ("I am NOT vegetarian", "main veg nahi hoon") so they never force diet='veg'!
-  const negatedDietMatch = /\b(?:(?:i(?:'m| am)?\s+)?not\s+(?:a\s+)?(vegetarian|veg|jain|eggetarian)|(vegetarian|veg|jain|eggetarian)\s+(?:nahi|nahin)\s+(?:hoon|hu|hai))\b/i.exec(queryText);
+  // First strip negated diet declarations ("I am NOT vegetarian", "main veg nahi hoon", "maine veg chhod diya") so they never force diet='veg'!
+  const negatedDietMatch = /\b(?:(?:i(?:'m| am)?\s+)?not\s+(?:a\s+)?(vegetarian|veg|jain|eggetarian)(?:\s+anymore)?|(?:no longer|quit|gave up)\s+(?:being\s+)?(vegetarian|veg|jain|eggetarian)|(vegetarian|veg|jain|eggetarian)\s+(?:nahi\s+(?:hoon|hu|hai)|nahin\s+(?:hoon|hu|hai)|chhod\s+diy[ae]|chhoda|chhod\s+di))\b/i.exec(queryText);
   if (negatedDietMatch) {
-    const rawDiet = (negatedDietMatch[1] ?? negatedDietMatch[2]).toLowerCase();
+    const rawDiet = (negatedDietMatch[1] ?? negatedDietMatch[2] ?? negatedDietMatch[3]).toLowerCase();
     intent.negatedDiet = rawDiet === 'vegetarian' ? 'veg' : rawDiet as Diet;
     queryText = queryText.replace(negatedDietMatch[0], ' ');
   }

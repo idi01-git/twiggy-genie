@@ -253,7 +253,7 @@ function eligibleUsualLine(line: Json, quantity: number, constraints: Constraint
   return line.price * quantity <= (filters.max_price ?? Infinity);
 }
 
-export async function chat(text: string, state: Json, profile: Json, call: Call): Promise<ChatResult> {
+export async function chat(text: string, state: Json, profile: Json, call: Call, meta?: { userKey?: string }): Promise<ChatResult> {
   const memory: GenieMemory = state.genie ??= {};
   let model = localModel;
   let usedCalls = 0;
@@ -461,14 +461,13 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
   if (intentFromText.unknownRestriction) memory.unresolvedRestriction = true;
   else if (intentFromText.constraints.exclude_allergens?.length && /^(?:i meant|i mean|mera matlab)\b/i.test(raw)) delete memory.unresolvedRestriction;
 
-  // Semantic add-only allergy safety-net for free-text turns with potential adverse-reaction prose
-  // (e.g. "peanuts give me hives", "milk ruins my stomach") when local regex found no restriction.
-  const hasProseSignals = !confirmed(raw) && !declined(raw) &&
+  // Semantic add-only allergy safety-net: catches ANY unseen English/Hinglish/regional aversion idiom
+  // whenever an allergen/ingredient word or adverse/avoidance signal appears without local regex already handling it.
+  const hasSafetySignal = !confirmed(raw) && !declined(raw) &&
     !intentFromText.constraints.exclude_allergens?.length && !intentFromText.unknownRestriction &&
-    raw.split(/\s+/).length >= 4 && !/^(?:show|view|open|what(?:'s| is) in)\s+(?:my\s+)?cart/i.test(raw) &&
-    /\b(?:hives|rash|swell|itch|sick|ill|stomach|gut|tummy|vomit|puke|nause|dizzy|bloat|diarrh|cramp|migraine|asthma|react|throat|tongue|lips|breathe|doctor|allergic|allergy|intoleran|bad for me|agree with me|hurt|ruin|upset|kill|hospital|epipen)\b/i.test(raw);
-  if (hasProseSignals) {
-    const safety = await checkRestrictionsWithModel(raw);
+    /\b(?:peanuts?|ground[ -]?nuts?|moong[ -]?fali|mung[ -]?fali|shengdana|nuts?|almonds?|cashews?|badam|kaju|walnuts?|pistachios?|dairy|milk|doodh|lactose|ghee|butter|cream|cheese|eggs?|anda|ande|shellfish|prawns?|shrimps?|crabs?|lobsters?|jhinga|soy(?:a|beans?)?|gluten|wheat|gehu|hives|rash|swell|itch|sick|ill|stomach|gut|tummy|vomit|puke|nause|dizzy|bloat|diarrh|cramp|migraine|asthma|react|throat|tongue|lips|breathe|doctor|allergic|allergy|intoleran|bad for|agree|hurt|ruin|upset|kill|hospital|epipen|hate|safe|trouble|bardasht|sahan|odhadhu|othadhu|agadu|away from|stay clear|disagree)\b/i.test(raw);
+  if (hasSafetySignal) {
+    const safety = await checkRestrictionsWithModel(raw, meta?.userKey);
     if (safety.model) model = safety.model;
     if (safety.exclude_allergens.length) {
       intentFromText.constraints.exclude_allergens = [...new Set([...(intentFromText.constraints.exclude_allergens ?? []), ...safety.exclude_allergens])];
@@ -590,7 +589,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
   if (!usualRequested && !mealPeriod && !intent.dish && !intent.dishId && !intent.cuisine && !intent.restaurant && !intent.restaurantId && !intent.repeatRestaurant && !intent.light &&
       !intent.sort && !Object.keys(intent.constraints).length && ['order', 'browse'].includes(intent.action)) {
     if (intent.quantity) memory.pendingQuantity = intent.quantity;
-    const extracted = await extractIntent(raw, intent);
+    const extracted = await extractIntent(raw, intent, meta?.userKey);
     intent = extracted.intent;
     model = extracted.model;
     if (intent.constraints.exclude_allergens?.length || intent.constraints.diet || intent.constraints.budget !== undefined) {
@@ -734,9 +733,10 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
     }
     if (intent.action === 'set' && intent.quantity === undefined) return question(t('How many portions should I set?', 'Kitni portions rakhni hain?'), { cart });
     if (intent.action === 'swap') {
-      if (!intent.lessSpicy && !intent.dish && !intent.dishId) {
+      if (!intent.lessSpicy && !intent.dish && !intent.dishId && !intent.constraints.diet) {
         return question(t(`What should I swap in for ${line.name}?`, `${line.name} ki jagah kaunsi dish chahiye?`), { cart });
       }
+      if (intent.constraints.diet) constraints.diet = intent.constraints.diet;
       if (intent.lessSpicy) {
         if (!Number.isFinite(line.spice_level) || line.spice_level <= 0) return question(`I couldn’t find a lower recorded spice level than ${line.name}. What other change would you like?`, { cart });
         constraints.min_spice = 0;
@@ -866,7 +866,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
   if (!options.length && intent.dish && !intent.dishId && !intent.restaurant && !intent.restaurantId &&
       model.provider === 'local' && ['order', 'browse'].includes(intent.action) &&
       intent.dish.split(' ').length >= 3 && !/\b(?:no|not|without|avoid|except|free|exclude|bina|nahi)\b/i.test(raw)) {
-    const extracted = await extractIntent(raw, intent);
+    const extracted = await extractIntent(raw, intent, meta?.userKey);
     model = extracted.model;
     const term = extracted.intent.dish;
     if (extracted.intent.action === 'browse' && term && term !== intent.dish &&

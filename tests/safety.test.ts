@@ -311,3 +311,37 @@ test('all 8 strict-audit edge cases: idioms, negated diet, corrections, dikha, f
   assert.match(lowReply.reply, /₹272/);
   assert.equal((await snapshot(lowProfile)).cart.items.length, 0);
 });
+
+test('round-2 adversarial live probes: subtle/regional allergy phrases, from dairy, swap jain, veg chhod diya', async () => {
+  for (const [prompt, city, diet] of [
+    ['Order D2103, peanuts are not safe for me', 'Bengaluru', 'veg'],
+    ['I stay away from dairy, order D1815', 'Bengaluru', 'veg'],
+    ['mujhse moongfali bardasht nahi hoti, order D2103', 'Bengaluru', 'veg'],
+    ['I hate peanuts, order D2103', 'Bengaluru', 'veg'],
+    ['if it has egg I will be in trouble, order D0159', 'Bengaluru', 'eggetarian'],
+    ['enaku peanut odhadhu, order D2103', 'Bengaluru', 'veg'],
+  ] as const) {
+    const token = await issue({ diet, city, allergens: [], budget: 700 });
+    await chat(token, prompt);
+    assert.equal((await snapshot(token)).cart.items.length, 0, `Cart mutated on: ${prompt}`);
+  }
+
+  // "I stay away from dairy" must NEVER parse "dairy" as a restaurant name
+  const dairy = parseIntent('I stay away from dairy, order D1815');
+  assert.equal(dairy.restaurant, undefined);
+  assert.ok(dairy.constraints.exclude_allergens?.includes('dairy'));
+
+  // "maine veg chhod diya hai, order chicken tikka" must NOT force diet='veg'
+  const quitVeg = parseIntent('maine veg chhod diya hai, order chicken tikka');
+  assert.equal(quitVeg.constraints.diet, undefined);
+  assert.equal(quitVeg.negatedDiet, 'veg');
+
+  // "swap it for something jain" swaps D2114 to a Jain-friendly dish at R085
+  const swapTok = await issue({ ...veg, allergens: [], budget: 700 });
+  await chat(swapTok, 'Order D2114');
+  const swapped = await chat(swapTok, 'swap it for something jain');
+  assert.equal(swapped.kind, 'preview');
+  const newDish = dishes.get(swapped.preview.cart.items[0].dish_id)!;
+  assert.equal(newDish.jain_friendly, true);
+  assert.equal(newDish.restaurant_id, 'R085');
+});

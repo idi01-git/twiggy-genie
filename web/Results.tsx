@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Clock3, Leaf, Plus, ShieldCheck } from 'lucide-react';
+import { Check, ChevronDown, Clock3, Leaf, Plus, ShieldCheck, Star } from 'lucide-react';
 import { allergenName, rupees, type Dish, type Reply, type Trace } from './api.js';
 
 const outcomes: Record<string, string> = {
@@ -47,7 +47,7 @@ export function VerifiedChecks({ result }: { result: Reply }) {
   );
 }
 
-export function DishCard({ dish, selectable, disabled, onSelect }: { dish: Dish; selectable: boolean; disabled: boolean; onSelect: () => void }) {
+export function DishCard({ dish, selectable, disabled, starred, onSelect, onToggleStar }: { dish: Dish; selectable: boolean; disabled: boolean; starred?: boolean; onSelect: () => void; onToggleStar?: () => void }) {
   const total = dish.total ?? dish.price * dish.quantity;
   const diet = dish.jain_friendly ? 'Jain-friendly' : dish.veg_type === 'veg' ? 'Vegetarian' : dish.veg_type === 'egg' ? 'Contains egg' : 'Non-vegetarian';
   const listed = Array.isArray(dish.allergens) ? dish.allergens.map(allergenName) : null;
@@ -59,7 +59,14 @@ export function DishCard({ dish, selectable, disabled, onSelect }: { dish: Dish;
     <article className="dish-card">
       <span className="dish-name"><strong>{dish.name}</strong><small>{dish.restaurant_name}</small></span>
       <span className="dish-info"><strong>{rupees(total)}</strong><small><Clock3 size={13} /> {dish.eta_minutes} min</small></span>
-      {selectable && <button type="button" className="dish-add" aria-label={'Choose ' + dish.name} disabled={disabled} onClick={onSelect}><Plus size={18} /></button>}
+      <span className="dish-actions">
+        {onToggleStar && (
+          <button type="button" className={'small-icon star-button' + (starred ? ' active' : '')} aria-label={starred ? 'Remove favourite ' + dish.name : 'Save favourite ' + dish.name} aria-pressed={Boolean(starred)} onClick={onToggleStar}>
+            <Star size={15} fill={starred ? 'currentColor' : 'none'} />
+          </button>
+        )}
+        {selectable && <button type="button" className="dish-add" aria-label={'Choose ' + dish.name} disabled={disabled} onClick={onSelect}><Plus size={18} /></button>}
+      </span>
       <div className="dish-facts"><span>{dish.veg_type === 'veg' && <Leaf size={13} />}{diet}</span><span>{allergenLabel}</span></div>
       <details className="dish-why">
         <summary>Why this dish? <ChevronDown size={13} /></summary>

@@ -106,6 +106,9 @@ export function ContextBanner({ context, disabled, onPrompt }: { context: MealCo
       <div className="context-actions">
         <button type="button" className="text-button" disabled={disabled} onClick={() => onPrompt(context.prompt)}>{context.prompt}</button>
         {context.usual && <button type="button" className="text-button" disabled={disabled} onClick={() => onPrompt('My usual')}>My usual</button>}
+        {context.favourites && context.favourites.filter(f => f.eligible !== false).slice(0, 2).map(fav => (
+          <button type="button" key={fav.dish_id} className="text-button" disabled={disabled} onClick={() => onPrompt('Order ' + fav.dish_id)}>★ {fav.name}</button>
+        ))}
         {prefs && prefs.orders_count > 0 && prefs.favourite_restaurant && (
           <span className="pref-chip" title="From delivered orders (never infers permanent diet/allergies)">
             Top: {prefs.favourite_restaurant}{prefs.typical_spend ? ` · ~${rupees(prefs.typical_spend)}` : ''}{prefs.preferred_spice != null ? ` · Spice ${prefs.preferred_spice}` : ''}

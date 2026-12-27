@@ -701,6 +701,8 @@ h1, h2, p { margin: 0; }
 .mcp-live-trace summary { display: flex; justify-content: space-between; gap: 8px; cursor: pointer; }
 .mcp-live-trace pre { margin: 7px 0 0; padding: 7px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line); overflow-x: auto; font-size: 10px; line-height: 1.45; }
 
+.dish-actions { display: inline-flex; align-items: center; gap: 4px; }
+.star-button.active { color: var(--accent); }
 .group-menu-search { width: 100%; height: 34px; margin-top: 8px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: var(--ink); font-size: 12px; }
 .group-member-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .diet-badge { display: inline-block; padding: 2px 7px; border-radius: 5px; background: var(--soft); border: 1px solid var(--line); color: var(--accent); font-size: 10px; font-weight: 680; }

@@ -46,11 +46,11 @@ function allowCall(userKey?: string) {
   const now = Date.now();
   if (now - windowStart >= 86_400_000) { calls = 0; windowStart = now; }
   if (now - minuteStart >= 60_000) { recent = 0; minuteStart = now; perUser.clear(); }
-  if (calls >= 500 || recent >= 12) return false;
+  if (calls >= 1000 || recent >= 30) return false;
   if (userKey) {
     const entry = perUser.get(userKey);
     if (entry && now - entry.start < 60_000) {
-      if (entry.count >= 6) return false;
+      if (entry.count >= 15) return false;
       entry.count += 1;
     } else {
       perUser.set(userKey, { start: now, count: 1 });
@@ -184,7 +184,7 @@ export async function checkRestrictionsWithModel(
         messages: [
           {
             role: 'system',
-            content: 'Detect food allergies, intolerances, adverse physical reactions (e.g. hives, swelling, ruins stomach, break out, sick, rash), or dietary exclusions in English/Hindi/Hinglish. Reply with strict JSON containing only exclude_allergens (array subset of peanut, tree_nut, dairy, egg, gluten, soy, shellfish) and unknown_restriction (boolean true ONLY if user mentions an intolerance/allergy/exclusion not in that list). Map nuts to both peanut and tree_nut. If none, return {"exclude_allergens":[],"unknown_restriction":false}.',
+            content: 'Detect food allergies, intolerances, aversions, or dietary exclusions in ANY language (English, Hindi, Hinglish, Tamil/Tanglish e.g. odhadhu/othadhu, Telugu, Kannada, Marathi). Treat phrases like "not safe for me", "bardasht nahi", "I hate peanuts", "in trouble", "stay away from dairy", "hives", "swell up", "ruins stomach", or "break out" as exclusions. Reply with strict JSON containing only exclude_allergens (array subset of peanut, tree_nut, dairy, egg, gluten, soy, shellfish) and unknown_restriction (boolean true ONLY if user mentions an intolerance/allergy/exclusion not in that list). Map nuts to both peanut and tree_nut. If none, return {"exclude_allergens":[],"unknown_restriction":false}.',
           },
           { role: 'user', content: text },
         ],
