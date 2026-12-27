@@ -25,7 +25,28 @@ export type Preferences = {
   typical_spend: number | null;
   top_dishes: Array<{ dish_id: string; name: string; count: number }>;
 };
-export type MealContext = { period: string; weather: string | null; city: string; prompt: string; usual: string | null; preferences?: Preferences; favourites?: Array<Dish & { eligible?: boolean }> };
+export type QuickAction = {
+  label: string;
+  prompt?: string;
+  saveAllergens?: string[];
+  openProfile?: boolean;
+};
+export type SessionContext = {
+  city: string;
+  diet: typeof diets[number][0];
+  profile_allergens: string[];
+  session_allergens: string[];
+  allergens_confirmed: boolean;
+  profile_budget: number | null;
+  session_budget: number | null;
+  strict_budget: boolean;
+  min_spice: number | null;
+  max_spice: number | null;
+  max_eta_minutes: number | null;
+  rejected_count: number;
+  pending_conflict: { type: string; key: string; summary: string; allergensSnapshot?: string[] } | null;
+};
+export type MealContext = { period: string; weather: string | null; city: string; prompt: string; usual: string | null; preferences?: Preferences; favourites?: Array<Dish & { eligible?: boolean }>; session_context?: SessionContext };
 export type TokenMeta = { id: string; label: string; created_at: string | null; expires_at: string };
 export type Dish = {
   dish_id: string;
@@ -86,6 +107,8 @@ export type Reply = {
   preview?: Preview;
   cart?: Cart;
   order?: Order;
+  session_context?: SessionContext;
+  quick_actions?: QuickAction[];
 };
 export type Turn = { id: string; text: string; reviewId?: string; result?: Reply; error?: string };
 export type Snapshot = { cart: Cart | null; orders: Order[]; event_id: number };

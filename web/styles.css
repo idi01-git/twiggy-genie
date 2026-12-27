@@ -740,6 +740,14 @@ h1, h2, p { margin: 0; }
 .hero-photo img { transition: opacity .22s ease; }
 .oauth-note { font-size: 11px; color: var(--muted); line-height: 1.5; border-top: 1px solid var(--line); padding-top: 10px; }
 .oauth-note a { color: var(--accent); text-underline-offset: 3px; }
+.requirements-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.req-clear { font-size: 11px; padding: 2px 6px; }
+.requirements-card li.req-pending { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--blush); color: var(--accent); }
+.quick-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.quick-action-chip { padding: 6px 11px; border-radius: 99px; border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line)); background: var(--blush); color: var(--accent); font-size: 12px; font-weight: 660; transition: background-color .16s ease, transform .12s ease; }
+.quick-action-chip:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
+.quick-action-chip:active:not(:disabled) { transform: scale(0.97); }
+.inline-switch { border: 0; background: transparent; padding: 0; color: var(--accent); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 
 @media (max-width: 680px) {
   .nav-button span, .account-button span { display: none; }

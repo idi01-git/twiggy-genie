@@ -1,3 +1,7 @@
+import {
+  buildSessionSummary, formatAllergyConfirmation, formatDietConflict, resetClarification, shouldClarify,
+  type PendingConflict, type QuickAction, type SessionContextSummary,
+} from './context/session.js';
 import { approvalOverride, confirmed, declined, dishDietConflict, foodKey, inherentAllergen, parseIntent, type Constraints, type Intent } from './genie/intent.js';
 import { checkRestrictionsWithModel, extractIntent, localModel, routeIntentWithModel, type ModelInfo } from './genie/model.js';
 
@@ -14,6 +18,8 @@ export interface ChatResult {
   preview?: Json;
   order?: Json;
   suggestions?: Json[];
+  session_context?: SessionContextSummary;
+  quick_actions?: QuickAction[];
 }
 
 interface Choice {
@@ -42,7 +48,11 @@ interface GenieMemory {
   pendingIntent?: Intent;
   pendingRestrictions?: Constraints;
   sessionAllergens?: string[];
+  allergensConfirmed?: boolean;
   unresolvedRestriction?: boolean;
+  pendingConflict?: PendingConflict;
+  lastClarifiedKey?: string;
+  clarifyCount?: number;
   lastShown?: { id: string; name: string }[];
   rejectedDishes?: string[];
   lastAction?: string;
@@ -198,7 +208,7 @@ function validNumber(value: number | undefined, low: number, high: number) {
   return value === undefined || (Number.isInteger(value) && value >= low && value <= high);
 }
 
-function rememberRestrictions(memory: GenieMemory, intent: Intent) {
+function rememberRestrictions(memory: GenieMemory, intent: Intent): string[] {
   const updates = { ...intent.constraints };
   if (!validNumber(updates.budget, 1, 100000)) {
     delete updates.budget;
@@ -209,10 +219,20 @@ function rememberRestrictions(memory: GenieMemory, intent: Intent) {
   const prior = memory.pendingRestrictions;
   if (updates.min_spice !== undefined && prior?.max_spice !== undefined && updates.min_spice > prior.max_spice) updates.max_spice = 5;
   if (updates.max_spice !== undefined && prior?.min_spice !== undefined && updates.max_spice < prior.min_spice) updates.min_spice = 0;
+  const addedAllergens: string[] = [];
   if (updates.exclude_allergens?.length) {
-    memory.sessionAllergens = [...new Set([...(memory.sessionAllergens ?? []), ...updates.exclude_allergens])];
+    const existing = new Set(memory.sessionAllergens ?? []);
+    for (const allergen of updates.exclude_allergens) {
+      if (!existing.has(allergen)) {
+        existing.add(allergen);
+        addedAllergens.push(allergen);
+      }
+    }
+    memory.sessionAllergens = [...existing];
+    if (addedAllergens.length) memory.allergensConfirmed = false;
   }
   if (Object.keys(updates).length) memory.pendingRestrictions = constraintsFor(prior, updates);
+  return addedAllergens;
 }
 
 function hasNewRestrictions(stored: Constraints, desired: Constraints) {
@@ -283,9 +303,9 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     if (shown?.length) memory.lastShown = shown;
     if (userTurnText && kind !== 'error') {
       const compactReply = body.replace(/\s+/g, ' ').slice(0, 85);
-      memory.recentTurns = [...(memory.recentTurns ?? []), { u: userTurnText, a: compactReply }].slice(-3);
+      memory.recentTurns = [...(memory.recentTurns ?? []), { u: userTurnText, a: compactReply }].slice(-2);
     }
-    return { kind, reply: body, model, ...data };
+    return { kind, reply: body, model, session_context: buildSessionSummary(memory, profile), ...data };
   };
   const question = (body: string, data: Partial<ChatResult> = {}) => reply('question', body, data);
 
@@ -450,24 +470,49 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
   delete memory.approval;
   if (!raw || raw.length > 1200) return question('What would you like to order? Send one short message.');
   const intentFromText = parseIntent(raw);
+  // Context-aware additive allergy follow-up ("doodh se allergy hai" -> "peanut bhi" / "also eggs"):
+  // Only runs when session already has an allergy context so ordinary dish orders ("egg biryani") are untouched.
+  if (memory.pendingConflict?.type === 'ALLERGY_CONFIRM' || (memory.sessionAllergens?.length && /\b(?:bhi|also|plus|and|aur)\b/i.test(raw) && raw.split(/\s+/).length <= 5)) {
+    const addon = /^(?:(?:and|aur|plus|also)\s+)?(?:peanuts?|ground[ -]?nuts?|moong[ -]?fali|palli|sing(?:dana)?|shengdana|kadale[ -]?beeja|tree[ _-]?nuts?|almonds?|cashews?|badam|kaju|nuts?|dairy|milk|doodh|lactose|eggs?|anda|ande|shellfish|prawns?|shrimps?|soy(?:a)?|gluten|wheat|maida)(?:\s+(?:bhi|too|as well))?[.!]?$/i;
+    if (addon.test(raw.trim())) {
+      const augmented = parseIntent(`allergic to ${raw.trim().replace(/\b(?:bhi|too|as well|also|plus|and|aur)\b/gi, '').trim()}`);
+      if (augmented.constraints.exclude_allergens?.length) {
+        intentFromText.constraints.exclude_allergens = [...new Set([...(intentFromText.constraints.exclude_allergens ?? []), ...augmented.constraints.exclude_allergens])];
+        delete intentFromText.dish;
+      }
+    }
+  }
   const usualRequested = /\b(?:my usual(?: order| meal)?|the usual)\b/i.test(raw);
   const explicitUsualOrder = /^(?:(?:please|can you|could you)\s+)*(?:order|reorder|add|get me)\b/i.test(raw) &&
     !/\b(?:wait|hold on|not yet|do not|don['’]t|mat karo|ruk jao)\b/i.test(raw);
   const mealPeriod = usualRequested ? undefined : requestedMealPeriod(raw);
   if (intentFromText.hinglish) memory.hinge = true;
 
-  if (/^(?:please\s+)?(?:clear|reset) (?:my |the )?(?:remembered )?meal preferences[.!]?$/i.test(raw)) {
+  if (/^(?:please\s+)?(?:clear|reset) (?:my |the )?(?:remembered )?(?:meal preferences|session(?: context)?)[.!]?$/i.test(raw)) {
     delete memory.choices;
     delete memory.pendingQuantity;
     delete memory.pendingIntent;
     delete memory.pendingRestrictions;
     delete memory.sessionAllergens;
+    delete memory.allergensConfirmed;
     delete memory.unresolvedRestriction;
+    resetClarification(memory);
     delete memory.lastShown;
     delete memory.rejectedDishes;
     delete memory.lastAction;
     delete memory.recentTurns;
     return reply('message', t('I cleared the remembered meal preferences. Saved profile and cart restrictions still apply.', 'Meal preferences reset ho gayi hain. Profile aur cart ki saved restrictions abhi bhi lagu hain.'));
+  }
+  if (/^(?:confirm|lock)\s+(?:all\s+)?(?:my\s+)?(?:exclusions?|allergies|restrictions?)[.!]?$/i.test(raw) ||
+      (!currentApproval && memory.pendingConflict?.type === 'ALLERGY_CONFIRM' && confirmed(raw))) {
+    memory.allergensConfirmed = true;
+    resetClarification(memory);
+    const allExcl = [...new Set([...profileAllergens(profile), ...(memory.sessionAllergens ?? [])])];
+    const formatted = allExcl.length ? allExcl.map(a => `No ${a.replaceAll('_', ' ')}`).join(' · ') : 'none';
+    return reply('message', t(
+      `Locked exclusions for this session: ${formatted}. What would you like to eat?`,
+      `Is session ke liye exclusions lock ho gayi hain: ${formatted}. Aaj kya khana hai?`,
+    ));
   }
   if (declined(raw)) {
     delete memory.choices;
@@ -571,11 +616,14 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     }
   }
 
+  let addedAllergensThisTurn: string[] = [];
   if (memory.pendingIntent) {
     rememberRestrictions(memory, memory.pendingIntent);
     delete memory.pendingIntent;
   }
-  if (!['track', 'cancel'].includes(intentFromText.action)) rememberRestrictions(memory, intentFromText);
+  if (!['track', 'cancel'].includes(intentFromText.action)) {
+    addedAllergensThisTurn = rememberRestrictions(memory, intentFromText);
+  }
   if (intentFromText.unknownRestriction) memory.unresolvedRestriction = true;
   else if (intentFromText.constraints.exclude_allergens?.length && /^(?:i meant|i mean|mera matlab)\b/i.test(raw)) delete memory.unresolvedRestriction;
 
@@ -588,15 +636,42 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     if (safety.model) model = safety.model;
     if (safety.exclude_allergens.length) {
       intentFromText.constraints.exclude_allergens = [...new Set([...(intentFromText.constraints.exclude_allergens ?? []), ...safety.exclude_allergens])];
-      rememberRestrictions(memory, intentFromText);
+      addedAllergensThisTurn = [...new Set([...addedAllergensThisTurn, ...rememberRestrictions(memory, intentFromText)])];
     }
     if (safety.unknown_restriction) {
       intentFromText.unknownRestriction = true;
       memory.unresolvedRestriction = true;
     }
   }
+  // Standalone or cumulative allergy declaration ("doodh se allergy hai" -> later "peanut bhi"):
+  // Enforce immediately (zero unsafe cart write) and confirm ONCE per unique NEW allergen set (clarification limit).
+  // Never block an already-saved profile allergen or a direct food/meal query like "jain food, gluten free".
+  const savedAllergenSet = new Set(profileAllergens(profile));
+  const newlyDeclaredAllergens = addedAllergensThisTurn.filter(a => !savedAllergenSet.has(a));
+  const hasOrderOrBrowseVerb = /\b(?:show|list|find|browse|order|add|get|give|want|food|meal|khana|dishes?|options?|kuch|anything|something|dikhao|dikha|mangwa|bhej|khila)\b/i.test(raw);
+  const isStandaloneAllergy = newlyDeclaredAllergens.length > 0 && !currentApproval && !hasOrderOrBrowseVerb &&
+    !intentFromText.dish && !intentFromText.dishId && !intentFromText.cuisine && !intentFromText.restaurant &&
+    !intentFromText.restaurantId && intentFromText.constraints.budget === undefined &&
+    intentFromText.constraints.max_eta_minutes === undefined && intentFromText.constraints.min_spice === undefined &&
+    intentFromText.constraints.max_spice === undefined && !intentFromText.unknownRestriction;
+  if (isStandaloneAllergy) {
+    const combinedAllergens = [...new Set([...profileAllergens(profile), ...(memory.sessionAllergens ?? [])])].sort();
+    const key = `allergy:${combinedAllergens.join(',')}`;
+    if (shouldClarify(memory, key, 1)) {
+      const formatted = formatAllergyConfirmation(combinedAllergens, Boolean(memory.hinge));
+      memory.pendingConflict = { type: 'ALLERGY_CONFIRM', key, summary: formatted.summary, allergensSnapshot: combinedAllergens };
+      return question(formatted.reply, {
+        reason: 'ALLERGY_CONFIRM',
+        quick_actions: [
+          { label: memory.hinge ? 'Haan, lock rakho' : 'Confirm for session', prompt: 'Confirm exclusions' },
+          { label: memory.hinge ? 'Profile mein save karo' : 'Save to Profile', saveAllergens: combinedAllergens },
+        ],
+      });
+    }
+  }
   if (llmClarify && llmAction === 'clarify' && !llmSuggestAlts && !currentApproval &&
-      !memory.lastShown?.length && !intentFromText.constraints.budget && !intentFromText.constraints.min_spice) {
+      !memory.lastShown?.length && !intentFromText.constraints.budget && !intentFromText.constraints.min_spice &&
+      shouldClarify(memory, `clarify:${foodKey(raw).slice(0, 32)}`, 1)) {
     return question(llmClarify, { reason: 'CLARIFY' });
   }
 
@@ -958,21 +1033,48 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     applyRemainingBudget(safeArgs, profile, cart);
     if (cart?.restaurant?.id) safeArgs.restaurant_id = cart.restaurant.id;
     const altRes = await tool('search_restaurants', safeArgs);
-    const alts = safeChoices(flatten(altRes), quantity).slice(0, 1);
-    if (alts.length) rememberChoices(alts, quantity, { ...constraints, diet: activeDiet }, true);
-    const altText = alts.length ? ` ${t('Here is an eligible option:', 'Yeh safe option try kar sakte ho:')} ${lineText(alts[0], quantity)}.` : '';
-    const msg = sameMessageConflict
-      ? t(
-        `You said you’re ${label}, yet you asked for ${intent.dish} (${itemType}). Which would you like — a ${label} dish instead, or did you mean to browse non-veg?`,
-        `Aapne khud ko ${label} bataya, par ${intent.dish} (${itemType}) order kar rahe ho. Kya ${label} option try karein, ya non-veg hi dekhna tha?`,
-      ) + altText
-      : t(
-        `Your profile is set to ${label}, yet you asked for ${intent.dish} (${itemType}). I can’t override your saved diet rule — would you like a ${label} option instead, or update your diet in Profile?`,
-        `Aapka profile ${label} set hai, par aap ${intent.dish} (${itemType}) order kar rahe ho. Main saved diet rule override nahi kar sakta — kya ${label} option try karein, ya Profile mein diet change karni hai?`,
-      ) + altText;
-    return reply(alts.length ? 'suggestions' : 'question', msg, {
+    const alts = safeChoices(flatten(altRes), quantity);
+    const topAlt = alts[0] ?? null;
+    if (alts.length) rememberChoices(alts.slice(0, 1), quantity, { ...constraints, diet: activeDiet }, true);
+    const budgetCap = constraints.budget ?? profile.budget;
+    const budgetNote = budgetCap != null ? ` · Budget: ≤ ${money(budgetCap)}` : '';
+    const conflictKey = `diet:${activeDiet}:${dietConflict}`;
+    const askOnce = shouldClarify(memory, conflictKey, 1);
+    if (askOnce) {
+      memory.pendingConflict = {
+        type: 'DIET_CONFLICT',
+        key: conflictKey,
+        summary: `${label} vs ${intent.dish} (${itemType})`,
+      };
+      const formatted = formatDietConflict(
+        label,
+        intent.dish,
+        itemType,
+        budgetNote,
+        topAlt ? lineText(topAlt, quantity) : null,
+        Boolean(memory.hinge),
+        sameMessageConflict,
+      );
+      return reply(topAlt ? 'suggestions' : 'question', formatted, {
+        reason: 'DIET_CONFLICT',
+        ...(topAlt ? { suggestions: [topAlt] } : {}),
+        quick_actions: [
+          { label: memory.hinge ? `${label} options dikhao` : `Show ${label} options`, prompt: `Show me ${activeDiet === 'veg' ? 'vegetarian' : activeDiet} options${budgetCap != null ? ` under ${budgetCap}` : ''}` },
+          { label: memory.hinge ? 'Profile diet badlo' : 'Edit Profile diet', openProfile: true },
+        ],
+        cart,
+      });
+    }
+    // Clarification limit reached: don't repeat the same lecture — show safe alternatives directly!
+    resetClarification(memory);
+    const safeList = alts.slice(0, 3);
+    if (safeList.length) rememberChoices(safeList, quantity, { ...constraints, diet: activeDiet }, false);
+    const directMsg = safeList.length
+      ? `${t(`Keeping your ${label} filter active. Here are eligible options:`, `Aapka ${label} filter active rakha hai. Yeh safe options hain:`)}\n${safeList.map((r, i) => `${i + 1}. ${lineText(r, quantity)}`).join('\n')}`
+      : t(`Keeping your ${label} filter active — no matching dishes found within your budget.`, `Aapka ${label} filter active hai — is budget mein matching dish nahi mili.`);
+    return reply(safeList.length ? 'suggestions' : 'question', directMsg, {
       reason: 'DIET_CONFLICT',
-      ...(alts.length ? { suggestions: alts } : {}),
+      ...(safeList.length ? { suggestions: safeList } : {}),
       cart,
     });
   }

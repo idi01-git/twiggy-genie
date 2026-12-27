@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { conditions, mealContext } from '../src/context.js';
+import { isWhisperHallucination } from '../src/context/session.js';
 import { api, chat, issue, snapshot, veg } from './http.js';
 
 const fastTimers = process.env.TWIGGY_TEST_TIMERS === '1';
@@ -46,4 +47,53 @@ test('/api/context returns period and forget-memory clears past order suggestion
   assert.equal(fav.favourites[0].eligible, true);
   const removed = await api('favourites/D2114', token, undefined, 'DELETE');
   assert.equal(removed.favourites.length, 0);
+});
+
+test('SessionContext: cumulative allergy confirm, profile edit survival, diet conflict cap & Whisper filter', async () => {
+  // 1. Cumulative allergies: doodh -> peanut bhi -> confirm locks both -> blocks D1815 & D2103
+  const tok = await issue({ ...veg, allergens: [], budget: 500 });
+  const t1 = await chat(tok, 'doodh se allergy hai');
+  assert.equal(t1.reason, 'ALLERGY_CONFIRM');
+  assert.deepEqual(t1.session_context.session_allergens, ['dairy']);
+  assert.equal(t1.session_context.allergens_confirmed, false);
+  assert.ok(Array.isArray(t1.quick_actions) && t1.quick_actions.length === 2);
+
+  const t2 = await chat(tok, 'peanut bhi');
+  assert.equal(t2.reason, 'ALLERGY_CONFIRM');
+  assert.deepEqual([...t2.session_context.session_allergens].sort(), ['dairy', 'peanut']);
+  assert.match(t2.reply, /No Dairy/i);
+  assert.match(t2.reply, /No Peanut/i);
+
+  const locked = await chat(tok, 'yes');
+  assert.equal(locked.session_context.allergens_confirmed, true);
+  assert.equal((await snapshot(tok)).orders.length, 0);
+
+  // 2. Editing Profile budget preserves session-declared allergies!
+  await api('profile', tok, { budget: 800 }, 'PATCH');
+  const afterEdit = await api('context', tok);
+  assert.deepEqual([...afterEdit.session_context.session_allergens].sort(), ['dairy', 'peanut']);
+  await chat(tok, 'Order D1815');
+  assert.equal((await snapshot(tok)).cart.items.length, 0);
+  await chat(tok, 'Order D2103');
+  assert.equal((await snapshot(tok)).cart.items.length, 0);
+
+  // 3. Major diet conflict (Jain + chicken 500 ke andar): asks ONCE, 2nd turn skips lecture!
+  const jain = await issue({ diet: 'jain', city: 'Bengaluru', allergens: [], budget: 600 });
+  const c1 = await chat(jain, 'Ek kaam karo chicken 500 ke andar order kar do');
+  assert.equal(c1.reason, 'DIET_CONFLICT');
+  assert.match(c1.reply, /Conflict/i);
+  assert.match(c1.reply, /Jain/);
+  assert.ok(Array.isArray(c1.quick_actions) && c1.quick_actions.length === 2);
+  assert.equal((await snapshot(jain)).cart.items.length, 0);
+
+  const c2 = await chat(jain, 'chicken 500 ke andar order kar do');
+  assert.equal(c2.reason, 'DIET_CONFLICT');
+  assert.doesNotMatch(c2.reply, /Conflict detected|Conflict mila/i);
+  assert.equal((await snapshot(jain)).cart.items.length, 0);
+
+  // 4. Whisper hallucination filter
+  assert.equal(isWhisperHallucination('Thank you for watching!', 0.4), true);
+  assert.equal(isWhisperHallucination('Altyazı M.K.', 0.01), true);
+  assert.equal(isWhisperHallucination('you', 0.5), true);
+  assert.equal(isWhisperHallucination('order masala dosa under 300', 0.02), false);
 });

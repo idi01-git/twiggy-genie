@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 export type VoiceLanguage = 'auto' | 'en-IN' | 'hi-IN';
+export type VoiceEngine = 'whisper' | 'browser';
 type SpeechResultEvent = {
   resultIndex: number;
   results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
@@ -49,7 +50,9 @@ function micErrorMessage(error: unknown) {
 
 export function useVoice() {
   const [language, setLanguage] = useState<VoiceLanguage>('auto');
+  const [engine, setEngine] = useState<VoiceEngine>('whisper');
   const [listening, setListening] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [transcribing, setTranscribing] = useState(false);
   const [interim, setInterim] = useState('');
   const [mode, setMode] = useState<'browser' | 'whisper' | null>(null);
@@ -59,9 +62,10 @@ export function useVoice() {
   const recorder = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const autoStopTimer = useRef<number | null>(null);
-  // Default to server-side Groq Whisper large-v3 for far better Hindi/Hinglish/Indian-English accuracy.
-  // Falls back to browser SpeechRecognition only if Whisper is unavailable on the server.
-  const preferBrowser = useRef(false);
+  const meterTimer = useRef<number | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const hadMeterRef = useRef(false);
+  const peakLevelRef = useRef(0);
   const discardRecording = useRef(false);
   const mounted = useRef(true);
   const utterance = useRef<SpeechSynthesisUtterance | null>(null);
@@ -70,6 +74,14 @@ export function useVoice() {
     if (autoStopTimer.current != null) {
       window.clearTimeout(autoStopTimer.current);
       autoStopTimer.current = null;
+    }
+    if (meterTimer.current != null) {
+      window.clearInterval(meterTimer.current);
+      meterTimer.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
     }
   }
 
@@ -139,6 +151,34 @@ export function useVoice() {
         return;
       }
       streamRef.current = stream;
+      hadMeterRef.current = false;
+      peakLevelRef.current = 0;
+      const startedAt = Date.now();
+      setRecordSeconds(0);
+      try {
+        const AudioCtx = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          source.connect(analyser);
+          audioCtxRef.current = ctx;
+          hadMeterRef.current = true;
+          const samples = new Uint8Array(analyser.frequencyBinCount);
+          meterTimer.current = window.setInterval(() => {
+            if (!mounted.current) return;
+            analyser.getByteTimeDomainData(samples);
+            let peak = 0;
+            for (let i = 0; i < samples.length; i++) {
+              const amp = Math.abs(samples[i] - 128) / 128;
+              if (amp > peak) peak = amp;
+            }
+            if (peak > peakLevelRef.current) peakLevelRef.current = peak;
+            setRecordSeconds(Math.round((Date.now() - startedAt) / 100) / 10);
+          }, 150);
+        }
+      } catch { /* silence metering is optional */ }
       const chunks: Blob[] = [];
       const mimeType = pickMimeType();
       const rec = mimeType
@@ -172,6 +212,11 @@ export function useVoice() {
           setNotice('No audio captured. Hold off stopping for a second while speaking, then try again.');
           return;
         }
+        // Client-side peak silence gate avoids wasting Whisper quota and prevents subtitle hallucinations.
+        if (hadMeterRef.current && peakLevelRef.current < 0.012) {
+          setNotice('Only silence detected. Check your microphone level or switch to Browser voice.');
+          return;
+        }
         setTranscribing(true);
         setNotice('');
         try {
@@ -187,8 +232,8 @@ export function useVoice() {
             setNotice('');
             onTranscript(data.text);
           } else if (data.code === 'VOICE_UNAVAILABLE' && SpeechRecognition) {
-            preferBrowser.current = true;
-            setNotice('Server Whisper unavailable — click mic again to use browser voice.');
+            setEngine('browser');
+            setNotice('Server Whisper unavailable — switched to Browser voice. Click mic again.');
           } else {
             setNotice(data.message || 'Voice transcription is unavailable. Try typing your message.');
           }
@@ -228,7 +273,7 @@ export function useVoice() {
     setNotice('');
     setInterim('');
     stopReading();
-    if (!preferBrowser.current && window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof MediaRecorder !== 'undefined') {
+    if (engine === 'whisper' && window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof MediaRecorder !== 'undefined') {
       void recordWithWhisper(onTranscript);
       return;
     }
@@ -275,7 +320,7 @@ export function useVoice() {
         return;
       }
       if (code === 'network' || code === 'service-not-allowed') {
-        preferBrowser.current = false;
+        setEngine('whisper');
         void recordWithWhisper(onTranscript, 'Browser speech service unavailable — switched to Whisper v3. Speak now, then click mic to stop.');
         return;
       }
@@ -296,7 +341,7 @@ export function useVoice() {
       setListening(true);
     } catch {
       recognition.current = null;
-      preferBrowser.current = false;
+      setEngine('whisper');
       void recordWithWhisper(onTranscript);
     }
   }
@@ -335,5 +380,11 @@ export function useVoice() {
     setLanguage(next);
   }
 
-  return { language, changeLanguage, listening, transcribing, interim, mode, speaking, notice, setNotice, dictate, read, stopDictating, stopReading };
+  function changeEngine(next: VoiceEngine) {
+    stopDictating();
+    setNotice('');
+    setEngine(next);
+  }
+
+  return { language, changeLanguage, engine, changeEngine, recordSeconds, listening, transcribing, interim, mode, speaking, notice, setNotice, dictate, read, stopDictating, stopReading };
 }

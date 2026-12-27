@@ -44,6 +44,7 @@ function App() {
   const tail = useRef<HTMLDivElement>(null);
   const latestOrder = orders.find(order => order.status !== 'CANCELLED' && order.status !== 'DELIVERED');
   const allTraces = turns.flatMap(turn => turn.result?.trace ?? []);
+  const latestSessionContext = turns.findLast(turn => turn.result?.session_context)?.result?.session_context ?? context?.session_context ?? null;
   const accountReady = account !== null;
   const unavailable = !accountReady || busy;
 
@@ -203,6 +204,17 @@ function App() {
     } catch { toast.error('Could not update favourites'); }
   }
 
+  async function saveAllergensToProfile(nextAllergens: string[]) {
+    if (!account) return;
+    try {
+      const merged = [...new Set([...account.profile.allergens, ...nextAllergens])];
+      const next = await api<Account>('profile', 'PATCH', { allergens: merged });
+      setAccount(next);
+      toast.success('Allergens saved to your profile');
+      void loadContext(session.current);
+    } catch { toast.error('Could not save allergens to profile'); }
+  }
+
   async function signIn(mode: 'login' | 'signup', email: string, password: string) {
     const profile = account?.profile;
     const signupProfile = mode === 'signup' && profile
@@ -288,6 +300,25 @@ function App() {
                             {result ? (
                               <>
                                 <p className="reply-text">{result.reply}</p>
+                                {latest && result.quick_actions && result.quick_actions.length > 0 && (
+                                  <div className="quick-actions" role="group" aria-label="Quick choices">
+                                    {result.quick_actions.map(action => (
+                                      <button
+                                        key={action.label}
+                                        type="button"
+                                        className="quick-action-chip"
+                                        disabled={unavailable}
+                                        onClick={() => {
+                                          if (action.saveAllergens?.length) void saveAllergensToProfile(action.saveAllergens);
+                                          else if (action.openProfile) setPane('profile');
+                                          else if (action.prompt) void send(action.prompt);
+                                        }}
+                                      >
+                                        {action.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
                                 <VerifiedChecks result={result} />
                                 {result.suggestions && result.suggestions.length > 0 && <div className="dish-list">
                                   {result.suggestions.map(dish => {
@@ -356,8 +387,15 @@ function App() {
                   {voice.transcribing
                     ? 'Transcribing with Whisper v3…'
                     : voice.listening
-                      ? (voice.interim ? `Hearing: “${voice.interim}”` : voice.mode === 'whisper' ? 'Recording (Whisper v3)… click mic to stop' : 'Listening… speak now (edit before sending)')
-                      : 'Voice: AUTO (Hinglish) · EN · HI (Whisper v3)'}
+                      ? (voice.interim ? `Hearing: “${voice.interim}”` : voice.mode === 'whisper' ? `Recording ${voice.recordSeconds.toFixed(1)}s (Whisper v3)… click mic to stop` : 'Listening… speak now (edit before sending)')
+                      : (
+                        <>
+                          Voice: {voice.engine === 'whisper' ? 'Whisper v3' : 'Browser'} ·{' '}
+                          <button type="button" className="inline-switch" onClick={() => voice.changeEngine(voice.engine === 'whisper' ? 'browser' : 'whisper')}>
+                            switch to {voice.engine === 'whisper' ? 'Browser' : 'Whisper v3'}
+                          </button>
+                        </>
+                      )}
                 </span>
                 <span><ShieldCheck size={14} /> You confirm before Genie places an order</span>
               </div>
@@ -365,14 +403,19 @@ function App() {
           </section>
           <aside className="side" aria-label="Cart and preferences">
             <CartPanel cart={cart} busy={unavailable} onSend={send} />
-            <LiveRequirementsCard profile={account?.profile} trace={allTraces} />
+            <LiveRequirementsCard
+              profile={account?.profile}
+              sessionContext={latestSessionContext}
+              busy={unavailable}
+              onClearSession={() => void send('reset session')}
+            />
             {latestOrder && <OrderSummary order={latestOrder} onOpen={() => setPane('orders')} />}
             {account && <PreferencesCard profile={account.profile} onOpen={() => { if (!busy) setPane('profile'); }} />}
           </aside>
         </div>
         <footer className="site-footer">
           <span>Twiggy Genie</span>
-          <p>Simulated orders · Unclear food requests may be sent to Groq. Avoid personal details.</p>
+          <p>Simulated orders · Food requests may be sent to Groq/OpenRouter. Avoid personal details.</p>
         </footer>
       </main>
       {pane === 'cart' && <Modal title="Cart" onClose={() => setPane(null)}><CartPanel cart={cart} busy={unavailable} onSend={sendFromPane} /></Modal>}

@@ -7,7 +7,7 @@ import {
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   allergenName, allergens, api, cities, dietName, diets, orderStages, portionCount, rupees,
-  type Account, type Cart, type MealContext, type Order, type OrderStatus, type Preview, type Profile, type TokenMeta, type Trace,
+  type Account, type Cart, type MealContext, type Order, type OrderStatus, type Preview, type Profile, type SessionContext, type TokenMeta, type Trace,
 } from './api.js';
 
 export const promptIdeas = [
@@ -120,26 +120,56 @@ export function ContextBanner({ context, disabled, onPrompt }: { context: MealCo
   );
 }
 
-export function LiveRequirementsCard({ profile, trace }: { profile?: Profile; trace: Trace[] }) {
+export function LiveRequirementsCard({
+  profile,
+  sessionContext,
+  busy,
+  onClearSession,
+}: {
+  profile?: Profile;
+  sessionContext?: SessionContext | null;
+  busy?: boolean;
+  onClearSession?: () => void;
+}) {
   if (!profile) return null;
-  const search = trace.findLast(call => ['search_restaurants', 'get_menu', 'add_to_cart'].includes(call.name) && call.input);
-  const input = search?.input ?? {};
-  const extraAllergens = Array.isArray(input.exclude_allergens)
-    ? input.exclude_allergens.filter((item): item is string => typeof item === 'string')
-    : [];
-  const allAllergens = [...new Set([...profile.allergens, ...extraAllergens])];
-  const budget = typeof input.max_price === 'number' ? input.max_price : typeof input.budget === 'number' ? input.budget : profile.budget;
-  const eta = typeof input.max_eta_minutes === 'number' ? input.max_eta_minutes : null;
-  const spice = typeof input.min_spice === 'number' ? `Spice ≥ ${input.min_spice}/5` : typeof input.max_spice === 'number' ? `Spice ≤ ${input.max_spice}/5` : null;
+  const diet = sessionContext?.diet ?? profile.diet;
+  const profileAllergens = sessionContext?.profile_allergens ?? profile.allergens;
+  const sessionAllergens = sessionContext?.session_allergens ?? [];
+  const allAllergens = [...new Set([...profileAllergens, ...sessionAllergens])];
+  const allergensConfirmed = sessionContext ? sessionContext.allergens_confirmed : true;
+  const budget = sessionContext?.session_budget ?? sessionContext?.profile_budget ?? profile.budget;
+  const strict = sessionContext?.strict_budget ?? false;
+  const eta = sessionContext?.max_eta_minutes ?? null;
+  const minSpice = sessionContext?.min_spice ?? null;
+  const maxSpice = sessionContext?.max_spice ?? null;
+  const spice = minSpice != null && maxSpice != null
+    ? `Spice ${minSpice}–${maxSpice}/5`
+    : minSpice != null
+      ? `Spice ≥ ${minSpice}/5`
+      : maxSpice != null
+        ? `Spice ≤ ${maxSpice}/5`
+        : null;
+  const hasSessionState = sessionAllergens.length > 0 || sessionContext?.session_budget != null || eta != null || spice != null || (sessionContext?.rejected_count ?? 0) > 0;
   return (
     <section className="requirements-card" aria-label="Active requirements">
-      <h2><ShieldCheck size={15} /> Your requirements</h2>
+      <div className="requirements-head">
+        <h2><ShieldCheck size={15} /> Your requirements</h2>
+        {hasSessionState && onClearSession && (
+          <button type="button" className="text-button req-clear" disabled={busy} onClick={onClearSession}>Clear</button>
+        )}
+      </div>
       <ul>
-        <li><Check size={12} /> {dietName((input.diet as Profile['diet']) ?? profile.diet)}</li>
-        {allAllergens.length > 0 && <li><Check size={12} /> No {allAllergens.map(allergenName).join(', ')}</li>}
-        {budget != null && <li><Check size={12} /> Cap {rupees(budget)}</li>}
+        <li><Check size={12} /> {dietName(diet)}</li>
+        {allAllergens.length > 0 && (
+          <li className={sessionAllergens.length > 0 && !allergensConfirmed ? 'req-pending' : undefined}>
+            <Check size={12} /> No {allAllergens.map(allergenName).join(', ')}
+            {sessionAllergens.length > 0 && !allergensConfirmed ? ' (unconfirmed)' : ''}
+          </li>
+        )}
+        {budget != null && <li><Check size={12} /> {strict ? '< ' : '≤ '}{rupees(budget)}</li>}
         {eta != null && <li><Check size={12} /> Within {eta} min</li>}
         {spice && <li><Check size={12} /> {spice}</li>}
+        {(sessionContext?.rejected_count ?? 0) > 0 && <li><Check size={12} /> {sessionContext!.rejected_count} skipped</li>}
       </ul>
     </section>
   );

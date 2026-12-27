@@ -1,6 +1,7 @@
 import express, { type Request, type Response, type ErrorRequestHandler } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
 import { cityWeather, mealContext } from './context.js';
+import { buildSessionSummary, preserveMemoryOnProfileChange } from './context/session.js';
 import { registerGroups } from './groups.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
@@ -104,12 +105,15 @@ app.get('/api/context',async (_req,res) => {
   const weather = env.TWIGGY_TEST_TIMERS === '1' || env.WEATHER_DISABLED === '1' ? null : await cityWeather(profile.city);
   const live = execute(user,'view_cart',{include_usual:true});
   const usual = live.ok && 'usual' in live ? live.usual : null;
+  const chatRow = db.prepare('SELECT state FROM chats WHERE user_id=?').get(user);
+  const chatState = JSON.parse(String(chatRow?.state || '{}'));
   res.json({
     ...mealContext(profile.city,weather),
     usual:usual?.items?.map((item:{name:string;quantity:number}) =>
       (item.quantity > 1 ? item.quantity+' × ' : '')+item.name).join(', ') || null,
     preferences: preferenceInsights(user),
     favourites: listFavourites(user),
+    session_context: buildSessionSummary(chatState.genie ?? {}, profile),
   });
 });
 app.get('/api/favourites',(_req,res) => res.json({favourites:listFavourites(res.locals.user)}));
@@ -220,7 +224,7 @@ app.post('/api/chat',async(req,res) => {
   const state = JSON.parse(String(row?.state || '{}'));
   const profile = readProfile(user)!;
   if (state.revision !== profile.revision) {
-    delete state.genie;
+    preserveMemoryOnProfileChange(state.genie);
     state.revision = profile.revision;
   }
   // Browser consent must refer to the actual card in that tab, even if another

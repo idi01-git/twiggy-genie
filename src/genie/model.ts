@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isWhisperHallucination } from '../context/session.js';
 import { foodKey, type Intent } from './intent.js';
 import { normalizeMessage } from './normalize.js';
 
@@ -486,11 +487,12 @@ export async function transcribeAudio(
       }
       const data = await response.json();
       const segments = Array.isArray(data?.segments) ? data.segments as Array<{ text?: string; no_speech_prob?: number }> : null;
-      if (segments?.length && segments.every(seg => typeof seg.no_speech_prob === 'number' && seg.no_speech_prob > 0.6)) {
+      const probs = (segments ?? []).map(seg => typeof seg.no_speech_prob === 'number' ? seg.no_speech_prob : 0);
+      const maxProb = probs.length ? Math.max(...probs) : 0;
+      const text = typeof data?.text === 'string' ? data.text.trim().slice(0, 1200) : '';
+      if (!text || isWhisperHallucination(text, maxProb)) {
         return { ok: false, code: 'EMPTY_AUDIO', message: 'No clear speech detected. Speak closer to the mic and try again.' };
       }
-      const text = typeof data?.text === 'string' ? data.text.trim().slice(0, 1200) : '';
-      if (!text) return { ok: false, code: 'EMPTY_AUDIO', message: 'No speech detected. Try again or type your message.' };
       return { ok: true, text, model: whisperModel };
     } catch {
       continue;
