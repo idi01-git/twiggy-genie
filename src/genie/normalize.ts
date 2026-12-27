@@ -19,7 +19,7 @@ const hindiTerms: Record<string, string> = {
   'हाँ': 'haan', 'हां': 'haan', 'नहीं': 'nahi', 'नही': 'nahi', 'मत': 'mat', 'अगर': 'agar',
   'बिना': 'bina', 'मिर्च': 'mirch', 'प्याज': 'pyaaz', 'प्याज़': 'pyaaz', 'लहसुन': 'lehsun',
   'मूंगफली': 'moongfali', 'मूँगफली': 'moongfali', 'काजू': 'kaju', 'बादाम': 'badam',
-  'एलर्जी': 'allergy', 'दूध': 'doodh', 'अंडा': 'anda', 'अंडे': 'ande', 'मेवे': 'nuts',
+  'एलर्जी': 'allergy', 'अलर्जिक': 'allergic', 'एलर्जिक': 'allergic', 'हल्का सा': 'halka sa', 'थोड़ा': 'thoda', 'दे': 'de', 'दूध': 'doodh', 'अंडा': 'anda', 'अंडे': 'ande', 'मेवे': 'nuts',
   'खाना': 'khana', 'कुल': 'total', 'बजट': 'budget', 'सस्ता': 'sasta', 'जल्दी': 'jaldi',
   'शाकाहारी': 'vegetarian', 'वेज': 'veg', 'जैन': 'jain', 'पनीर': 'paneer', 'बिरयानी': 'biryani',
   'दोसा': 'dosa', 'इडली': 'idli', 'पराठा': 'paratha', 'चिकन': 'chicken', 'दाल': 'dal',

@@ -123,7 +123,7 @@ export function dishDietConflict(dishText: string, activeDiet?: Diet): 'nonveg' 
 }
 
 const restaurantPattern = /\b(?:from|at)\s+(?!dairy\b|milk\b|peanuts?\b|nuts?\b|eggs?\b|gluten\b|soy\b|shellfish\b|wheat\b|moongfali\b|badam\b|kaju\b)([\p{L}\d][\p{L}\d &'’.-]*?)(?=\s*[,!?]|\s+(?:where|please|whatever|and|under|below|within|for|in|without|no|with)\b|$)/iu;
-const hinglishPattern = /\b(?:mujhe|humein|chahiye|kuch|kuchh|teekha|tikha|halka|meetha|mithai|moongfali|mungfali|and[ae]|bina|ke andar|ke niche|ke neeche|se kam|khaana|khana|haan|nahi|nahin|nhi|nai|waala|wala|waale|wale|waali|wali|kar do|kardo|karo|dila do|de do|mangwa|bhejo|dikhao|dikha|ruk jao|kitna|bata|batao|badlo|hata|dhai|dedh|sau|hazaar|aadhe|bees|tees|pandrah|bhai|yaar|aur|ek|teen|pyaaz|lehsun|suit|koi|milega|agar|badh|achha|accha|acha|mast|badhiya|badiya|khila|khilao|nashta|chalega|sasta|sasti|saste|mehenga|mehnga|do\s+(?:sau|hazaar|plate|minute|min|ghante|log|baar|bar))\b|[\u0900-\u097F]/iu;
+const hinglishPattern = /\b(?:mujhe|humein|chahiye|kuch|kuchh|teekha|tikha|halka|thoda|thode|zyada|jyada|meetha|mithai|moongfali|mungfali|and[ae]|bina|ke andar|ke niche|ke neeche|se kam|khaana|khana|haan|nahi|nahin|nhi|nai|waala|wala|waale|wale|waali|wali|kar do|kardo|karo|dila do|de do|mangwa|bhejo|dikhao|dikha|ruk jao|kitna|bata|batao|badlo|hata|dhai|dedh|sau|hazaar|aadhe|bees|tees|pandrah|bhai|yaar|aur|ek|teen|pyaaz|lehsun|suit|koi|milega|agar|badh|achha|accha|acha|mast|badhiya|badiya|khila|khilao|nashta|chalega|sasta|sasti|saste|mehenga|mehnga|mann|man|doodh|do\s+(?:sau|hazaar|plate|minute|min|ghante|log|baar|bar))\b|[\u0900-\u097F]/iu;
 
 export function parseIntent(raw: string): Intent {
   const normalized = normalizeMessage(raw);
@@ -230,10 +230,12 @@ export function parseIntent(raw: string): Intent {
   queryText = queryText.replace(/\b(?:i am|i'm|main|mein)\s+(?:a\s+)?(?:vegetarian|veg|jain|eggetarian)(?:\s+hoon)?\b|\b(?:vegetarian|jain|eggetarian|non[ -]?veg(?:etarian)?)\b|\bveg\b(?! dum| thali| hakka| manchurian)/g, ' ');
 
   intent.lessSpicy = /\b(?:less spicy|less hot|milder|kam (?:teekha|tikha))\b/.test(queryText);
+  const mildSpicy = /\b(?:halka(?:\s+sa)?|thoda(?:\s+sa|\s+hi)?|slightly|lightly|mildly|medium)\s+(?:spicy|teekha|tikha)\b|\b(?:spicy|teekha|tikha)\b[^.,!?]{0,20}\b(?:zyada\s+nahi|jyada\s+nahi|not\s+too\s+(?:much|spicy))\b/i.test(queryText);
   if (intent.lessSpicy || /\b(?:non[ -]?spicy|not (?:too |very )?spicy|no spicy|no spice|mild|bina mirch)\b/.test(queryText)) constraints.max_spice = 2;
+  else if (mildSpicy) { constraints.min_spice = 1; constraints.max_spice = 3; }
   else if (/\b(?:extra spicy|very spicy|bahut (?:teekha|tikha))\b/.test(queryText)) constraints.min_spice = 5;
   else if (/\b(?:spicy|teekha|tikha)\b/.test(queryText)) constraints.min_spice = 4;
-  queryText = queryText.replace(/\b(?:less spicy|more spicy|less hot|milder|non[ -]?spicy|not (?:too |very )?spicy|no spicy|no spice|mild|extra spicy|very spicy|spicy|(?:kam |bahut )?(?:teekha|tikha)|bina mirch)\b/g, ' ');
+  queryText = queryText.replace(/\b(?:halka(?:\s+sa)?|thoda(?:\s+sa|\s+hi)?|slightly|lightly|mildly|medium)\s+(?:spicy|teekha|tikha)\b|\b(?:zyada|jyada)\s+nahi\b|\bless spicy\b|\bmore spicy\b|\bless hot\b|\bmilder\b|\bnon[ -]?spicy\b|\bnot (?:too |very )?spicy\b|\bno spicy\b|\bno spice\b|\bmild\b|\bextra spicy\b|\bvery spicy\b|\bspicy\b|(?:kam |bahut )?(?:teekha|tikha)|\bbina mirch\b/gi, ' ');
 
   intent.light = /\b(?:light|halka|healthy)\b/.test(queryText);
   if (/\b(?:cheapest|lowest price|cheaper|sabse sasta|sasta)\b/.test(queryText)) intent.sort = 'price';

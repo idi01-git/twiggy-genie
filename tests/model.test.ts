@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRestrictionsWithModel, extractIntent, routeIntentWithModel } from '../src/genie/model.js';
+import { parseIntent } from '../src/genie/intent.js';
 import { chat } from '../src/genie.js';
 
 test('LLM-first routes a conversational request to browse without wasting a failed search or mutating cart', async t => {
@@ -137,4 +138,69 @@ test('LLM-first router falls back across models on 429, blocks off-domain, enfor
     return { ok: true, restaurants: [] };
   });
   assert.ok((safeSearches[0]?.exclude_allergens as string[] | undefined)?.includes('peanut'));
+});
+
+test('compact disk memory preserves filters across rejections, handles frustration calmly and mild-spicy range', async t => {
+  const mild = parseIntent('कुछ हल्का सा तीखा order कर दे, थोड़ा ही तीखा ज्यादा नहीं, दूध से अलर्जिक हूँ, वेज में 500 के अंदर');
+  assert.equal(mild.constraints.min_spice, 1);
+  assert.equal(mild.constraints.max_spice, 3);
+  assert.ok(mild.constraints.exclude_allergens?.includes('dairy'));
+  assert.equal(mild.constraints.diet, 'veg');
+  assert.equal(mild.constraints.budget, 500);
+
+  const original = process.env;
+  process.env = { ...original, GENIE_API_KEY: 'test-only', GENIE_MODEL_CHAIN: 'm1', GENIE_BASE_URL: 'https://api.groq.com/openai/v1' };
+  t.after(() => { process.env = original; });
+  let step = 0;
+  let seenContext: Record<string, unknown> = {};
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const sys = JSON.parse(String(init.body)).messages[0].content as string;
+    const match = /Compact session state: (\{.*\})$/.exec(sys);
+    if (match) seenContext = JSON.parse(match[1]);
+    step++;
+    if (step === 1) {
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        in_domain: true, guardrail_flag: 'none', action: 'suggest_alternatives',
+        dish: null, reject_dishes: ['Chole Bhature'], reply_lang: 'hinglish',
+      }) } }] });
+    }
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      in_domain: true, guardrail_flag: 'frustration', action: 'suggest_alternatives',
+      dish: null, reply_lang: 'hinglish',
+    }) } }] });
+  });
+
+  const state: Record<string, unknown> = {
+    genie: {
+      hinge: true,
+      lastShown: [{ id: 'D1', name: 'Chole Bhature (Combo)' }],
+      pendingRestrictions: { diet: 'veg', exclude_allergens: ['dairy'], budget: 500, max_spice: 3 },
+      sessionAllergens: ['dairy'],
+      recentTurns: [{ u: 'halka teekha veg', a: 'Chole Bhature (Combo) ₹343' }],
+    },
+  };
+  const searches: Record<string, unknown>[] = [];
+  const callTool = async (name: string, input: Record<string, unknown>) => {
+    if (name === 'view_cart') return { ok: true, cart: { items: [], total: 0 } };
+    searches.push(input);
+    return { ok: true, restaurants: [{ id: 'R2', name: 'Dosa Spot', dishes: [
+      { id: 'D1', name: 'Chole Bhature (Combo)', price: 343, eta_minutes: 30, veg_type: 'veg', spice_level: 3, allergens: [] },
+      { id: 'D2', name: 'Masala Dosa', price: 220, eta_minutes: 20, veg_type: 'veg', spice_level: 2, allergens: [] },
+    ] }] };
+  };
+
+  // Turn 2: rejects Chole Bhature, keeps dairy/veg/500/max_spice=3, returns Masala Dosa
+  const r2 = await chat('छोले भटूरे खाने का मन नहीं कर रहा है यार', state, { city: 'Bengaluru', diet: 'veg', allergens: [], budget: 500 }, callTool);
+  assert.deepEqual(seenContext.lastShown, ['Chole Bhature (Combo)']);
+  assert.equal(r2.kind, 'suggestions');
+  assert.ok((searches[0]?.exclude_allergens as string[] | undefined)?.includes('dairy'));
+  assert.equal(searches[0]?.max_spice, 3);
+  assert.equal(r2.suggestions?.[0]?.dish_id, 'D2');
+
+  // Turn 3: frustration recovers calmly with concrete suggestions (never OUT_OF_DOMAIN!)
+  const r3 = await chat('तुम खुद सजेस्ट करो बेकार है', state, { city: 'Bengaluru', diet: 'veg', allergens: [], budget: 500 }, callTool);
+  assert.equal(r3.kind, 'suggestions');
+  assert.notEqual(r3.reason, 'OUT_OF_DOMAIN');
+  assert.match(r3.reply, /Maaf kijiye/);
+  assert.ok(((state.genie as { recentTurns: unknown[] }).recentTurns).length <= 3);
 });

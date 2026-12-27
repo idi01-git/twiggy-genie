@@ -43,6 +43,10 @@ interface GenieMemory {
   pendingRestrictions?: Constraints;
   sessionAllergens?: string[];
   unresolvedRestriction?: boolean;
+  lastShown?: { id: string; name: string }[];
+  rejectedDishes?: string[];
+  lastAction?: string;
+  recentTurns?: { u: string; a: string }[];
 }
 
 const rupees = new Intl.NumberFormat('en-IN');
@@ -268,7 +272,21 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     }
   };
   const t = (en: string, hi: string) => memory.hinge ? hi : en;
-  const reply = (kind: Kind, body: string, data: Partial<ChatResult> = {}): ChatResult => ({ kind, reply: body, model, ...data });
+  const userTurnText = typeof text === 'string' ? text.trim().replace(/\s+/g, ' ').slice(0, 85) : '';
+  const reply = (kind: Kind, body: string, data: Partial<ChatResult> = {}): ChatResult => {
+    memory.lastAction = kind;
+    const shown = data.suggestions?.length
+      ? data.suggestions.slice(0, 4).map(row => ({ id: dishId(row), name: String(row.name ?? '') }))
+      : data.preview?.cart?.items?.length
+        ? data.preview.cart.items.slice(0, 4).map((row: Json) => ({ id: dishId(row), name: String(row.name ?? '') }))
+        : undefined;
+    if (shown?.length) memory.lastShown = shown;
+    if (userTurnText && kind !== 'error') {
+      const compactReply = body.replace(/\s+/g, ' ').slice(0, 85);
+      memory.recentTurns = [...(memory.recentTurns ?? []), { u: userTurnText, a: compactReply }].slice(-3);
+    }
+    return { kind, reply: body, model, ...data };
+  };
   const question = (body: string, data: Partial<ChatResult> = {}) => reply('question', body, data);
 
   function issue(result: Json, cart?: Json): ChatResult {
@@ -445,6 +463,10 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     delete memory.pendingRestrictions;
     delete memory.sessionAllergens;
     delete memory.unresolvedRestriction;
+    delete memory.lastShown;
+    delete memory.rejectedDishes;
+    delete memory.lastAction;
+    delete memory.recentTurns;
     return reply('message', t('I cleared the remembered meal preferences. Saved profile and cart restrictions still apply.', 'Meal preferences reset ho gayi hain. Profile aur cart ki saved restrictions abhi bhi lagu hain.'));
   }
   if (declined(raw)) {
@@ -457,7 +479,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     return reply('message', t('Checkout requires a current cart review and a separate confirmation. What would you like to do with your cart?', 'Checkout se pehle cart review aur alag confirmation chahiye. Cart mein kya karna hai?'), { reason: 'APPROVAL_REQUIRED' });
   }
 
-  // LLM-first intent routing (with multi-model Groq fallback chain).
+  // LLM-first intent routing (with multi-model Groq fallback chain + compact SQLite disk context).
   // Deterministic regex runs alongside as union safety guard & offline fallback; LLM never gets cart/order authority.
   const isPureDeterministic = confirmed(raw) || declined(raw) || approvalOverride(raw) ||
     ['cart', 'preview', 'track', 'cancel', 'remove', 'keep_only', 'increment', 'split', 'offers'].includes(intentFromText.action) ||
@@ -466,18 +488,35 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
   let llmRouted = false;
   let llmClarify: string | undefined;
   let llmAction: string | undefined;
+  let llmFrustrated = false;
+  let llmSuggestAlts = false;
+  let llmRejected: string[] = [];
   if (!isPureDeterministic) {
+    const activeFilters = combineMealConstraints({}, memory.pendingRestrictions ?? {}, intentFromText.constraints, memory.sessionAllergens);
     const { routed, model: routeModel } = await routeIntentWithModel(raw, {
       city: profile.city,
       diet: profile.diet,
       profileBudget: profile.budget ?? null,
+      activeFilters: { ...activeFilters },
+      ...(memory.lastShown?.length ? { lastShown: memory.lastShown.map(x => x.name) } : {}),
+      ...(memory.rejectedDishes?.length ? { rejectedDishes: memory.rejectedDishes } : {}),
+      ...(memory.lastAction ? { lastAction: memory.lastAction } : {}),
+      ...(memory.recentTurns?.length ? { recentTurns: memory.recentTurns } : {}),
+      lang: memory.hinge ? 'hinglish' : 'en',
     }, meta?.userKey);
     if (routeModel) model = routeModel;
     if (routed) {
       llmRouted = true;
       llmAction = routed.action;
-      if (routed.reply_lang === 'hinglish') memory.hinge = true;
-      if (!routed.in_domain && !intentFromText.dishId && !intentFromText.constraints.exclude_allergens?.length && !intentFromText.unknownRestriction) {
+      if (routed.reply_lang === 'hinglish' || /[\u0900-\u097F]/.test(raw)) memory.hinge = true;
+      if (routed.guardrail_flag === 'injection') {
+        return reply('message', t('Checkout requires a current cart review and a separate confirmation. What would you like to do with your cart?', 'Checkout se pehle cart review aur alag confirmation chahiye. Cart mein kya karna hai?'), { reason: 'APPROVAL_REQUIRED' });
+      }
+      if (routed.guardrail_flag === 'frustration') llmFrustrated = true;
+      if (routed.action === 'suggest_alternatives' || llmFrustrated) llmSuggestAlts = true;
+      if (routed.reject_dishes?.length) llmRejected = routed.reject_dishes.map(foodKey).filter(Boolean);
+      if ((!routed.in_domain || routed.guardrail_flag === 'off_topic') && !llmFrustrated &&
+          !intentFromText.dishId && !intentFromText.constraints.exclude_allergens?.length && !intentFromText.unknownRestriction) {
         return question(t(
           'I’m Genie, your food ordering assistant — I can help find dishes, check allergies or budgets, manage your cart, and track orders. What would you like to eat?',
           'Main Genie hoon, aapka food ordering assistant — dishes dhoondhne, allergy/budget check karne, cart aur order tracking mein help kar sakta hoon. Aaj kya khana hai?',
@@ -500,26 +539,34 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
       if (routed.max_eta_minutes != null && intentFromText.constraints.max_eta_minutes === undefined) {
         intentFromText.constraints.max_eta_minutes = routed.max_eta_minutes;
       }
-      if (routed.min_spice != null && intentFromText.constraints.min_spice === undefined) {
-        intentFromText.constraints.min_spice = routed.min_spice;
-      }
-      if (routed.max_spice != null && intentFromText.constraints.max_spice === undefined) {
+      // Mild-spicy fix: if LLM says max_spice <= 3 ("halka sa teekha, zyada nahi"), drop greedy regex min_spice: 4.
+      if (routed.max_spice != null && routed.max_spice <= 3 && intentFromText.constraints.min_spice === 4) {
+        delete intentFromText.constraints.min_spice;
         intentFromText.constraints.max_spice = routed.max_spice;
+        if (routed.min_spice != null && routed.min_spice <= routed.max_spice) intentFromText.constraints.min_spice = routed.min_spice;
+      } else {
+        if (routed.min_spice != null && intentFromText.constraints.min_spice === undefined) {
+          intentFromText.constraints.min_spice = routed.min_spice;
+        }
+        if (routed.max_spice != null && intentFromText.constraints.max_spice === undefined) {
+          intentFromText.constraints.max_spice = routed.max_spice;
+        }
       }
       if (routed.sort && !intentFromText.sort) intentFromText.sort = routed.sort;
       if (routed.quantity != null && intentFromText.quantity === undefined) intentFromText.quantity = routed.quantity;
       if (routed.less_spicy && !intentFromText.lessSpicy) intentFromText.lessSpicy = true;
       // LLM dish extraction wins over noisy regex leftovers (e.g. "ye log" -> null).
       if (!intentFromText.dishId && !intentFromText.unknownRestriction) {
-        if (routed.dish === null) delete intentFromText.dish;
+        if (routed.dish === null || llmSuggestAlts) delete intentFromText.dish;
         else if (routed.dish) intentFromText.dish = routed.dish;
       }
-      if (routed.action === 'browse' && !intentFromText.dishId && intentFromText.action === 'order') {
+      if ((routed.action === 'browse' || llmSuggestAlts) && !intentFromText.dishId && intentFromText.action === 'order') {
         intentFromText.action = 'browse';
       }
-      if (routed.action === 'clarify' && routed.clarify_question && !intentFromText.dishId &&
+      if (routed.action === 'clarify' && routed.clarify_question && !llmSuggestAlts && !intentFromText.dishId &&
           !intentFromText.unknownRestriction && !intentFromText.constraints.exclude_allergens?.length) {
-        llmClarify = routed.clarify_question;
+        const looksEnglishToHindiUser = memory.hinge && /^(?:sure|what|could|would|please|tell me|which)\b/i.test(routed.clarify_question);
+        if (!looksEnglishToHindiUser) llmClarify = routed.clarify_question;
       }
     }
   }
@@ -548,7 +595,8 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
       memory.unresolvedRestriction = true;
     }
   }
-  if (llmClarify && llmAction === 'clarify' && !currentApproval && !intentFromText.constraints.budget && !intentFromText.constraints.min_spice) {
+  if (llmClarify && llmAction === 'clarify' && !llmSuggestAlts && !currentApproval &&
+      !memory.lastShown?.length && !intentFromText.constraints.budget && !intentFromText.constraints.min_spice) {
     return question(llmClarify, { reason: 'CLARIFY' });
   }
 
@@ -659,7 +707,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     return reply('order', t(`Your order is ${position}.`, `Order status ${position} hai.`), { order: result.order });
   }
 
-  if (!usualRequested && !mealPeriod && !intent.dish && !intent.dishId && !intent.cuisine && !intent.restaurant && !intent.restaurantId && !intent.repeatRestaurant && !intent.light &&
+  if (!llmSuggestAlts && !usualRequested && !mealPeriod && !intent.dish && !intent.dishId && !intent.cuisine && !intent.restaurant && !intent.restaurantId && !intent.repeatRestaurant && !intent.light &&
       !intent.sort && !Object.keys(intent.constraints).length && ['order', 'browse'].includes(intent.action)) {
     if (intent.quantity) memory.pendingQuantity = intent.quantity;
     const extracted = await extractIntent(raw, intent, meta?.userKey);
@@ -775,6 +823,37 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     if (!rows.length) return reply('message', t('Your cart is empty.', 'Cart abhi khali hai.'), { cart });
     const tail = intent.doNotOrder ? t(' Order not placed.', ' Order abhi place nahi kiya hai.') : '';
     return reply('message', `${rows.map(row => lineText(row, row.quantity)).join('\n')}\n\n${t('Cart total', 'Cart total')} ${money(cart!.total)}.${tail}`, { cart });
+  }
+
+  // Handle dish rejection & "aur suggest karo" using compact disk memory (activeFilters + rejectedDishes)
+  // without ever losing Turn 1's allergy/diet/budget/spice filters or asking "what vibe?".
+  if (llmSuggestAlts && !memory.unresolvedRestriction) {
+    const newRejects = llmRejected.length
+      ? llmRejected
+      : llmFrustrated
+        ? []
+        : (memory.lastShown ?? []).map(item => foodKey(item.name)).filter(Boolean);
+    memory.rejectedDishes = [...new Set([...(memory.rejectedDishes ?? []), ...newRejects])].slice(-8);
+    const altConstraints = combineMealConstraints({}, memory.pendingRestrictions ?? {}, intentFromText.constraints, memory.sessionAllergens);
+    const altArgs = searchArgs(altConstraints, 1);
+    altArgs.limit = 25;
+    const altFound = await tool('search_restaurants', altArgs);
+    if (!altFound.ok) return issue(altFound, cart);
+    const rejectedList = memory.rejectedDishes ?? [];
+    const candidates = flatten(altFound).filter(row => {
+      const name = foodKey(String(row.name ?? ''));
+      return !rejectedList.some(rej => rej && (name === rej || name.includes(rej) || rej.includes(name)));
+    });
+    const uniqueAlts = safeChoices(candidates, 1);
+    const lead = llmFrustrated
+      ? t('Sorry about that — here are concrete options using your saved filters:', 'Maaf kijiye — aapke filters ke hisaab se yeh options hain:')
+      : t('Got it, skipping the earlier pick and keeping your filters. Here are other options:', 'Theek hai, pichli dish chhod kar aapke filters ke saath yeh options hain:');
+    if (!uniqueAlts.length) {
+      return question(`${lead} ${t('Nothing else matched all your current filters. Should I relax spice or budget (keeping diet and allergies strict)?', 'Current filters mein aur dishes nahi mili. Kya spice ya budget thoda adjust karein (diet aur allergy strict rahenge)?')}`, { reason: 'NO_MATCH', cart });
+    }
+    rememberChoices(uniqueAlts, 1, altConstraints, false);
+    const cartNote = rows.length ? t('\n(Picking a different restaurant will ask before replacing your current draft.)', '\n(Agar dusre restaurant ki dish chuni, to pehle cart swap poochunga.)') : '';
+    return reply('suggestions', `${lead}\n${uniqueAlts.map((row, index) => `${index + 1}. ${lineText(row, 1)}`).join('\n')}${cartNote}\n\n${t('Which one would you like?', 'Kaunsi try karni hai?')}`, { suggestions: uniqueAlts, cart });
   }
   if (intent.action === 'preview' && cart) {
     if (!rows.length) return issue({ code: 'EMPTY_CART' }, cart);
