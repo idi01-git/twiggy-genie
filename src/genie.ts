@@ -630,6 +630,23 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
     const mealFit = mealDishes[mealPeriod];
     options.sort((a, b) => Number(mealFit.test(b.name)) - Number(mealFit.test(a.name)));
   }
+  // Retry conversational search misses only. Keep all commerce filters and never
+  // convert a model interpretation into consent to change the cart.
+  if (!options.length && intent.dish && !intent.dishId && !intent.restaurant && !intent.restaurantId &&
+      model.provider === 'local' && ['order','browse'].includes(intent.action) &&
+      intent.dish.split(' ').length >= 3 && !/\b(?:no|not|without|avoid|except|free|exclude|bina|nahi)\b/i.test(raw)) {
+    const extracted = await extractIntent(raw, intent);
+    model = extracted.model;
+    const term = extracted.intent.dish;
+    if (extracted.intent.action === 'browse' && term && term !== intent.dish &&
+        !inherentAllergen(term, excluded)) {
+      const retry = await tool('search_restaurants', { ...params, dish_name: term });
+      if (retry.ok) {
+        options = flatten(retry).filter(row => ` ${foodKey(row.name)} `.includes(` ${term} `));
+        if (options.length) intent = extracted.intent;
+      }
+    }
+  }
   if (!options.length) return noMatch(intent, constraints, quantity, cart);
   const suggestions = safeChoices(options, quantity);
   const pick = suggestions[0];

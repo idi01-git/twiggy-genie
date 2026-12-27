@@ -1,6 +1,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { extractIntent } from '../src/genie/model.js';
+import { chat } from '../src/genie.js';
+
+test('a conversational miss retries the same search filters without a cart mutation', async t => {
+  const original = process.env;
+  process.env = {...original, GENIE_API_KEY:'test-only', GENIE_MODEL:'openai/gpt-oss-20b'};
+  t.after(() => {process.env = original;});
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    choices:[{message:{content:JSON.stringify({action:'browse',dish:'paneer tikka'})}}],
+  }));
+  const calls:string[] = [];
+  const searches:Record<string,unknown>[] = [];
+  const reply = await chat('I would fancy a plate of paneer tikka', {}, {
+    city:'Bengaluru', diet:'veg', allergens:['peanut'], budget:500,
+  }, async (name, input) => {
+    calls.push(name);
+    if (name === 'view_cart') return {ok:true,cart:{items:[],total:0}};
+    searches.push(input ?? {});
+    return {ok:true,restaurants:searches.length === 1 ? [] : [
+      {id:'R1',name:'Kitchen',dishes:[{id:'D1',name:'Paneer Tikka',price:240,eta_minutes:20}]},
+    ]};
+  });
+  assert.equal(reply.kind,'suggestions');
+  assert.deepEqual(calls,['view_cart','search_restaurants','search_restaurants']);
+  assert.deepEqual(searches[1],{...searches[0],dish_name:'paneer tikka'});
+});
 
 test('Groq can propose a literal search only and fails closed on outage or unsafe output', async t => {
   const original = process.env;
