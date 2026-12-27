@@ -1,6 +1,6 @@
 import {
-  buildSessionSummary, formatAllergyConfirmation, formatDietConflict, resetClarification, shouldClarify,
-  type PendingConflict, type QuickAction, type SessionContextSummary,
+  appendContextDelta, buildSessionSummary, formatAllergyConfirmation, formatDietConflict, resetClarification, shouldClarify,
+  type ContextDelta, type PendingConflict, type QuickAction, type SessionContextSummary,
 } from './context/session.js';
 import { approvalOverride, confirmed, declined, dishDietConflict, foodKey, inherentAllergen, parseIntent, type Constraints, type Intent } from './genie/intent.js';
 import { checkRestrictionsWithModel, extractIntent, localModel, routeIntentWithModel, type ModelInfo } from './genie/model.js';
@@ -57,6 +57,8 @@ interface GenieMemory {
   rejectedDishes?: string[];
   lastAction?: string;
   recentTurns?: { u: string; a: string }[];
+  contextDeltas?: ContextDelta[];
+  turnCounter?: number;
 }
 
 const rupees = new Intl.NumberFormat('en-IN');
@@ -293,6 +295,9 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
   };
   const t = (en: string, hi: string) => memory.hinge ? hi : en;
   const userTurnText = typeof text === 'string' ? text.trim().replace(/\s+/g, ' ').slice(0, 85) : '';
+  let pendingDelta: Record<string, unknown> = {};
+  let pendingClear: string[] = [];
+  let pendingDeltaConflict: string | null = null;
   const reply = (kind: Kind, body: string, data: Partial<ChatResult> = {}): ChatResult => {
     memory.lastAction = kind;
     const shown = data.suggestions?.length
@@ -304,6 +309,14 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     if (userTurnText && kind !== 'error') {
       const compactReply = body.replace(/\s+/g, ' ').slice(0, 85);
       memory.recentTurns = [...(memory.recentTurns ?? []), { u: userTurnText, a: compactReply }].slice(-2);
+      if (Object.keys(pendingDelta).length || pendingClear.length || shown?.length || pendingDeltaConflict) {
+        appendContextDelta(memory, {
+          ch: pendingDelta,
+          ...(pendingClear.length ? { clr: pendingClear } : {}),
+          ...(shown?.length ? { shown: shown.map((s: { name: string }) => s.name) } : {}),
+          ...(pendingDeltaConflict ? { conflict: pendingDeltaConflict } : {}),
+        }, 5);
+      }
     }
     return { kind, reply: body, model, session_context: buildSessionSummary(memory, profile), ...data };
   };
@@ -501,6 +514,8 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     delete memory.rejectedDishes;
     delete memory.lastAction;
     delete memory.recentTurns;
+    delete memory.contextDeltas;
+    delete memory.turnCounter;
     return reply('message', t('I cleared the remembered meal preferences. Saved profile and cart restrictions still apply.', 'Meal preferences reset ho gayi hain. Profile aur cart ki saved restrictions abhi bhi lagu hain.'));
   }
   if (/^(?:confirm|lock)\s+(?:all\s+)?(?:my\s+)?(?:exclusions?|allergies|restrictions?)[.!]?$/i.test(raw) ||
@@ -536,6 +551,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     Boolean(intentFromText.negatedDiet);
   let llmRouted = false;
   let llmClarify: string | undefined;
+  let llmClarifyConflict: { type: 'diet' | 'allergen' | 'budget' | 'priority' | 'ambiguous' | 'restaurant'; summary: string; options?: string[] } | undefined;
   let llmAction: string | undefined;
   let llmFrustrated = false;
   let llmSuggestAlts = false;
@@ -543,109 +559,152 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
   let llmConflictDiet: 'nonveg' | 'egg' | undefined;
   if (!isPureDeterministic) {
     const activeFilters = combineMealConstraints({}, memory.pendingRestrictions ?? {}, intentFromText.constraints, memory.sessionAllergens);
+    const liveCart = state.cart as Json | undefined;
     const { routed, model: routeModel } = await routeIntentWithModel(raw, {
-      city: profile.city,
-      diet: profile.diet,
-      profileBudget: profile.budget ?? null,
-      activeFilters: { ...activeFilters },
-      ...(memory.lastShown?.length ? { lastShown: memory.lastShown.map(x => x.name) } : {}),
-      ...(memory.rejectedDishes?.length ? { rejectedDishes: memory.rejectedDishes } : {}),
-      ...(memory.lastAction ? { lastAction: memory.lastAction } : {}),
-      ...(memory.recentTurns?.length ? { recentTurns: memory.recentTurns } : {}),
+      saved: {
+        city: profile.city,
+        diet: profile.diet,
+        allergens: profileAllergens(profile),
+        budget: profile.budget ?? null,
+      },
+      active: {
+        ...activeFilters,
+        ...(memory.rejectedDishes?.length ? { rejected: memory.rejectedDishes.slice(-4) } : {}),
+      },
+      deltas: (memory.contextDeltas ?? []).slice(-5),
+      cart: {
+        n: Array.isArray(liveCart?.items) ? liveCart.items.length : 0,
+        total: liveCart && Number.isFinite(liveCart.total) ? liveCart.total : 0,
+        rest: liveCart?.restaurant?.id ?? null,
+      },
       lang: memory.hinge ? 'hinglish' : 'en',
     }, meta?.userKey);
     if (routeModel) model = routeModel;
     if (routed) {
       llmRouted = true;
       llmAction = routed.action;
+      const ch = routed.changes ?? {};
+      const cleared = routed.clear ?? [];
+      pendingClear = [...cleared];
+      pendingDelta = Object.fromEntries(Object.entries(ch).filter(([, v]) => v !== undefined && v !== null && (!Array.isArray(v) || v.length > 0)));
       if (routed.reply_lang === 'hinglish' || /[\u0900-\u097F]/.test(raw)) memory.hinge = true;
-      if (routed.guardrail_flag === 'injection') {
+      if (routed.flag === 'injection') {
+        pendingDeltaConflict = 'injection';
         return reply('message', t('Checkout requires a current cart review and a separate confirmation. What would you like to do with your cart?', 'Checkout se pehle cart review aur alag confirmation chahiye. Cart mein kya karna hai?'), { reason: 'APPROVAL_REQUIRED' });
       }
-      if (routed.guardrail_flag === 'frustration') llmFrustrated = true;
+      if (routed.flag === 'frustration') llmFrustrated = true;
       if (routed.action === 'suggest_alternatives' || llmFrustrated) llmSuggestAlts = true;
-      if (routed.reject_dishes?.length) llmRejected = routed.reject_dishes.map(foodKey).filter(Boolean);
-      if ((!routed.in_domain || routed.guardrail_flag === 'off_topic') && !llmFrustrated &&
+      if (ch.reject_dishes?.length) llmRejected = ch.reject_dishes.map(foodKey).filter(Boolean);
+      if ((!routed.in_domain || routed.flag === 'off_topic') && !llmFrustrated &&
           !intentFromText.dishId && !intentFromText.constraints.exclude_allergens?.length && !intentFromText.unknownRestriction) {
+        pendingDeltaConflict = 'off_topic';
         return question(t(
           'I’m Genie, your food ordering assistant — I can help find dishes, check allergies or budgets, manage your cart, and track orders. What would you like to eat?',
           'Main Genie hoon, aapka food ordering assistant — dishes dhoondhne, allergy/budget check karne, cart aur order tracking mein help kar sakta hoon. Aaj kya khana hai?',
         ), { reason: 'OUT_OF_DOMAIN' });
       }
-      // Safety union: LLM can ONLY add allergen exclusions, unknown restrictions, or stricter diet.
-      if (routed.exclude_allergens?.length) {
-        intentFromText.constraints.exclude_allergens = [...new Set([...(intentFromText.constraints.exclude_allergens ?? []), ...routed.exclude_allergens])];
+      // Apply allowed negotiable "clear" keys first (schema forbids clearing diet/allergens/budget).
+      for (const key of cleared) {
+        if (key === 'min_spice') {
+          if (memory.pendingRestrictions) delete memory.pendingRestrictions.min_spice;
+          if (ch.min_spice == null) delete intentFromText.constraints.min_spice;
+        } else if (key === 'max_spice') {
+          if (memory.pendingRestrictions) delete memory.pendingRestrictions.max_spice;
+          if (ch.max_spice == null) delete intentFromText.constraints.max_spice;
+        } else if (key === 'cuisine' && !ch.cuisine) {
+          delete intentFromText.cuisine;
+        } else if (key === 'sort' && !ch.sort) {
+          delete intentFromText.sort;
+        } else if (key === 'dish' && !ch.dish) {
+          const localConflict = intentFromText.dish && dishDietConflict(intentFromText.dish, intentFromText.constraints.diet ?? profile.diet);
+          if (!localConflict && !intentFromText.dishId) delete intentFromText.dish;
+        } else if (key === 'max_eta_minutes' && ch.max_eta_minutes == null) {
+          if (memory.pendingRestrictions && intentFromText.constraints.max_eta_minutes === undefined) {
+            delete memory.pendingRestrictions.max_eta_minutes;
+          }
+        }
       }
-      if (routed.unknown_restriction) intentFromText.unknownRestriction = true;
+      if (cleared.includes('min_spice') || cleared.includes('max_spice') || cleared.includes('cuisine')) {
+        intentFromText.resetPreferences = true;
+      }
+      // Safety union: LLM can ONLY add allergen exclusions, unknown restrictions, or tighten diet.
+      if (ch.add_allergens?.length) {
+        intentFromText.constraints.exclude_allergens = [...new Set([...(intentFromText.constraints.exclude_allergens ?? []), ...ch.add_allergens])];
+      }
+      if (ch.unknown_restriction) intentFromText.unknownRestriction = true;
       const strictRank = { nonveg: 0, eggetarian: 1, veg: 2, jain: 3 } as const;
       const baseDiet = intentFromText.constraints.diet ?? profile.diet;
-      if (routed.diet) {
-        if ((baseDiet === 'veg' || baseDiet === 'jain' || baseDiet === 'eggetarian') && routed.diet === 'nonveg') {
+      if (ch.diet) {
+        if ((baseDiet === 'veg' || baseDiet === 'jain' || baseDiet === 'eggetarian') && ch.diet === 'nonveg') {
           llmConflictDiet = 'nonveg';
-        } else if ((baseDiet === 'veg' || baseDiet === 'jain') && routed.diet === 'eggetarian') {
+        } else if ((baseDiet === 'veg' || baseDiet === 'jain') && ch.diet === 'eggetarian') {
           llmConflictDiet = 'egg';
-        } else if ((!intentFromText.constraints.diet || strictRank[routed.diet] > strictRank[intentFromText.constraints.diet]) &&
-            (!profile.diet || strictRank[routed.diet] >= (strictRank[profile.diet as keyof typeof strictRank] ?? 0))) {
-          intentFromText.constraints.diet = routed.diet;
+        } else if ((!intentFromText.constraints.diet || strictRank[ch.diet] > strictRank[intentFromText.constraints.diet]) &&
+            (!profile.diet || strictRank[ch.diet] >= (strictRank[profile.diet as keyof typeof strictRank] ?? 0))) {
+          intentFromText.constraints.diet = ch.diet;
         }
       }
       // Narrowing filter fill-in when regex missed them (never relaxes local explicit limits).
-      if (routed.budget != null && intentFromText.constraints.budget === undefined) {
-        intentFromText.constraints.budget = routed.budget;
-        intentFromText.constraints.strict_budget = Boolean(routed.strict_budget);
+      if (ch.budget != null && intentFromText.constraints.budget === undefined) {
+        intentFromText.constraints.budget = ch.budget;
+        intentFromText.constraints.strict_budget = Boolean(ch.strict_budget);
       }
-      if (routed.max_eta_minutes != null && intentFromText.constraints.max_eta_minutes === undefined) {
-        intentFromText.constraints.max_eta_minutes = routed.max_eta_minutes;
+      if (ch.max_eta_minutes != null && intentFromText.constraints.max_eta_minutes === undefined) {
+        intentFromText.constraints.max_eta_minutes = ch.max_eta_minutes;
       }
       // Mild-spicy fix: if LLM says max_spice <= 3 ("halka sa teekha, zyada nahi"), drop greedy regex min_spice: 4.
-      if (routed.max_spice != null && routed.max_spice <= 3 && intentFromText.constraints.min_spice === 4) {
+      if (ch.max_spice != null && ch.max_spice <= 3 && intentFromText.constraints.min_spice === 4) {
         delete intentFromText.constraints.min_spice;
-        intentFromText.constraints.max_spice = routed.max_spice;
-        if (routed.min_spice != null && routed.min_spice <= routed.max_spice) intentFromText.constraints.min_spice = routed.min_spice;
+        intentFromText.constraints.max_spice = ch.max_spice;
+        if (ch.min_spice != null && ch.min_spice <= ch.max_spice) intentFromText.constraints.min_spice = ch.min_spice;
       } else {
-        if (routed.min_spice != null && intentFromText.constraints.min_spice === undefined) {
-          intentFromText.constraints.min_spice = routed.min_spice;
+        if (ch.min_spice != null && intentFromText.constraints.min_spice === undefined) {
+          intentFromText.constraints.min_spice = ch.min_spice;
         }
-        if (routed.max_spice != null && intentFromText.constraints.max_spice === undefined) {
-          intentFromText.constraints.max_spice = routed.max_spice;
+        if (ch.max_spice != null && intentFromText.constraints.max_spice === undefined) {
+          intentFromText.constraints.max_spice = ch.max_spice;
         }
       }
-      if (routed.sort && !intentFromText.sort) intentFromText.sort = routed.sort;
-      if (routed.quantity != null && intentFromText.quantity === undefined) intentFromText.quantity = routed.quantity;
-      if (routed.less_spicy && !intentFromText.lessSpicy) intentFromText.lessSpicy = true;
+      if (ch.sort && !intentFromText.sort) intentFromText.sort = ch.sort;
+      if (ch.quantity != null && intentFromText.quantity === undefined) intentFromText.quantity = ch.quantity;
+      if (ch.less_spicy && !intentFromText.lessSpicy) intentFromText.lessSpicy = true;
+      if (ch.dish_id && !intentFromText.dishId) intentFromText.dishId = ch.dish_id;
+      if (ch.restaurant_id && !intentFromText.restaurantId) intentFromText.restaurantId = ch.restaurant_id;
       const validCuisines = new Map([
         ['south indian', 'South Indian'], ['north indian', 'North Indian'], ['chinese', 'Chinese'],
         ['biryani', 'Biryani'], ['street food', 'Street Food'], ['healthy', 'Healthy'],
         ['desserts', 'Desserts'], ['dessert', 'Desserts'], ['sweet', 'Desserts'], ['sweets', 'Desserts'], ['seafood', 'Seafood'],
       ]);
-      if (routed.cuisine) {
-        const mappedCuisine = validCuisines.get(routed.cuisine.trim().toLowerCase());
+      if (ch.cuisine) {
+        const mappedCuisine = validCuisines.get(ch.cuisine.trim().toLowerCase());
         if (mappedCuisine) intentFromText.cuisine = mappedCuisine;
-      }
-      if (routed.reset_preferences) {
-        intentFromText.resetPreferences = true;
-        if (routed.min_spice == null) delete intentFromText.constraints.min_spice;
-        if (routed.max_spice == null) delete intentFromText.constraints.max_spice;
       }
       // LLM dish extraction wins over noisy regex leftovers (e.g. "ye log" -> null),
       // EXCEPT never let dish:null wipe a local diet-conflicting dish ("chicken" on Jain/Veg profile).
       const localDietConflict = intentFromText.dish && dishDietConflict(intentFromText.dish, intentFromText.constraints.diet ?? profile.diet);
       if (!intentFromText.dishId && !intentFromText.unknownRestriction) {
-        if ((routed.dish === null && !localDietConflict) || llmSuggestAlts || (routed.reset_preferences && routed.cuisine)) delete intentFromText.dish;
-        else if (routed.dish) intentFromText.dish = routed.dish;
+        if ((ch.dish === null && !localDietConflict) || llmSuggestAlts || (cleared.includes('min_spice') && ch.cuisine && !ch.dish)) {
+          delete intentFromText.dish;
+        } else if (ch.dish) {
+          intentFromText.dish = ch.dish;
+        }
       }
       // Let LLM rescue noisy regex action misclassifications (e.g. "hatao teekha, meetha do" -> browse),
       // without ever letting it authorize checkout/placement.
       if ((routed.action === 'browse' || llmSuggestAlts) && !intentFromText.dishId &&
           ['order', 'remove', 'cancel', 'set', 'constraints'].includes(intentFromText.action)) {
         intentFromText.action = 'browse';
-      } else if (routed.action === 'order' && ['remove', 'cancel'].includes(intentFromText.action) && (routed.cuisine || routed.dish) && !intentFromText.dishId) {
+      } else if (routed.action === 'order' && ['remove', 'cancel'].includes(intentFromText.action) && (ch.cuisine || ch.dish) && !intentFromText.dishId) {
         intentFromText.action = 'browse';
       }
-      if (routed.action === 'clarify' && routed.clarify_question && !llmSuggestAlts && !intentFromText.dishId &&
+      if (routed.conflict && routed.clarify_prompt && !llmSuggestAlts && !intentFromText.unknownRestriction &&
+          !intentFromText.constraints.exclude_allergens?.length) {
+        llmClarifyConflict = routed.conflict;
+        llmClarify = routed.clarify_prompt;
+      } else if (routed.action === 'clarify' && routed.clarify_prompt && !llmSuggestAlts && !intentFromText.dishId &&
           !intentFromText.unknownRestriction && !intentFromText.constraints.exclude_allergens?.length) {
-        const looksEnglishToHindiUser = memory.hinge && /^(?:sure|what|could|would|please|tell me|which)\b/i.test(routed.clarify_question);
-        if (!looksEnglishToHindiUser) llmClarify = routed.clarify_question;
+        const looksEnglishToHindiUser = memory.hinge && /^(?:sure|what|could|would|please|tell me|which)\b/i.test(routed.clarify_prompt);
+        if (!looksEnglishToHindiUser) llmClarify = routed.clarify_prompt;
       }
     }
   }
@@ -663,6 +722,9 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
   }
   if (!['track', 'cancel'].includes(intentFromText.action)) {
     addedAllergensThisTurn = rememberRestrictions(memory, intentFromText);
+    if (addedAllergensThisTurn.length && !pendingDelta.add_allergens) {
+      pendingDelta = { ...pendingDelta, add_allergens: addedAllergensThisTurn };
+    }
   }
   if (intentFromText.unknownRestriction) memory.unresolvedRestriction = true;
   else if (intentFromText.constraints.exclude_allergens?.length && /^(?:i meant|i mean|mera matlab)\b/i.test(raw)) delete memory.unresolvedRestriction;
@@ -709,7 +771,28 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
       });
     }
   }
-  if (llmClarify && llmAction === 'clarify' && !llmSuggestAlts && !currentApproval &&
+  if (llmClarifyConflict && llmClarify && !currentApproval && !llmSuggestAlts &&
+      !['diet', 'allergen'].includes(llmClarifyConflict.type)) {
+    const conflictKey = `llm:${llmClarifyConflict.type}:${foodKey(llmClarifyConflict.summary).slice(0, 40)}`;
+    if (shouldClarify(memory, conflictKey, 1)) {
+      const mappedType = llmClarifyConflict.type === 'priority' ? 'PRIORITY_CONFLICT'
+        : llmClarifyConflict.type === 'budget' ? 'BUDGET_CONFLICT'
+          : llmClarifyConflict.type === 'restaurant' ? 'RESTAURANT_CONFLICT'
+            : 'AMBIGUOUS_CONFLICT';
+      memory.pendingConflict = { type: mappedType, key: conflictKey, summary: llmClarifyConflict.summary };
+      pendingDeltaConflict = llmClarifyConflict.type;
+      const quickActions = llmClarifyConflict.options?.slice(0, 2).map(label => ({ label, prompt: label }));
+      return question(llmClarify, {
+        reason: mappedType,
+        ...(quickActions?.length ? { quick_actions: quickActions } : {}),
+      });
+    }
+    // Clarification cap reached: never auto-add on an unresolved conflict — browse safe options instead!
+    if (!intentFromText.dishId && ['order', 'constraints'].includes(intentFromText.action)) {
+      intentFromText.action = 'browse';
+    }
+  }
+  if (llmClarify && !llmClarifyConflict && llmAction === 'clarify' && !llmSuggestAlts && !currentApproval &&
       !memory.lastShown?.length && !intentFromText.constraints.budget && !intentFromText.constraints.min_spice &&
       shouldClarify(memory, `clarify:${foodKey(raw).slice(0, 32)}`, 1)) {
     return question(llmClarify, { reason: 'CLARIFY' });

@@ -6,10 +6,18 @@ export interface QuickAction {
 }
 
 export interface PendingConflict {
-  type: 'ALLERGY_CONFIRM' | 'DIET_CONFLICT' | 'BUDGET_CONFLICT' | 'UNRESOLVED_ALLERGY';
+  type: 'ALLERGY_CONFIRM' | 'DIET_CONFLICT' | 'BUDGET_CONFLICT' | 'UNRESOLVED_ALLERGY' | 'PRIORITY_CONFLICT' | 'AMBIGUOUS_CONFLICT' | 'RESTAURANT_CONFLICT';
   key: string;
   summary: string;
   allergensSnapshot?: string[];
+}
+
+export interface ContextDelta {
+  t: number;
+  ch: Record<string, unknown>;
+  clr?: string[];
+  shown?: string[];
+  conflict?: string | null;
 }
 
 export interface SessionContextSummary {
@@ -53,6 +61,8 @@ export interface ContextMemoryLike {
   clarifyCount?: number;
   lastAction?: string;
   recentTurns?: { u: string; a: string }[];
+  contextDeltas?: ContextDelta[];
+  turnCounter?: number;
   hinge?: boolean;
 }
 
@@ -75,6 +85,16 @@ const allergenLabels: Record<string, string> = {
 
 export const labelAllergen = (id: string) => allergenLabels[id] ?? id.replaceAll('_', ' ');
 
+export function appendContextDelta(memory: ContextMemoryLike, entry: Omit<ContextDelta, 't'>, maxDeltas = 5) {
+  const nextTurn = (memory.turnCounter ?? 0) + 1;
+  memory.turnCounter = nextTurn;
+  const compact: ContextDelta = { t: nextTurn, ch: entry.ch };
+  if (entry.clr?.length) compact.clr = [...new Set(entry.clr)];
+  if (entry.shown?.length) compact.shown = entry.shown.slice(0, 3).map(s => s.slice(0, 32));
+  if (entry.conflict) compact.conflict = entry.conflict;
+  memory.contextDeltas = [...(memory.contextDeltas ?? []), compact].slice(-maxDeltas);
+}
+
 /**
  * When a user edits their Profile (e.g. raising budget ₹215 -> ₹500), invalidate stale
  * previews and choice refs, but preserve session-declared allergies, rejected dishes, and language.
@@ -95,6 +115,7 @@ export function preserveMemoryOnProfileChange(memory?: ContextMemoryLike | null)
   } else {
     delete memory.pendingRestrictions;
   }
+  appendContextDelta(memory, { ch: { profile_updated: true }, clr: ['max_eta_minutes'] }, 5);
 }
 
 /**

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkRestrictionsWithModel, extractIntent, routeIntentWithModel, transcribeAudio } from '../src/genie/model.js';
+import { checkRestrictionsWithModel, extractIntent, MASTER_DELTA_PROMPT, routeIntentWithModel, transcribeAudio } from '../src/genie/model.js';
+import { appendContextDelta } from '../src/context/session.js';
 import { parseIntent } from '../src/genie/intent.js';
 import { chat } from '../src/genie.js';
 
@@ -9,7 +10,7 @@ test('LLM-first routes a conversational request to browse without wasting a fail
   process.env = {...original, GENIE_API_KEY:'test-only', GENIE_MODEL:'openai/gpt-oss-20b'};
   t.after(() => {process.env = original;});
   t.mock.method(globalThis, 'fetch', async () => Response.json({
-    choices:[{message:{content:JSON.stringify({in_domain:true,action:'browse',dish:'paneer tikka'})}}],
+    choices:[{message:{content:JSON.stringify({in_domain:true,action:'browse',changes:{dish:'paneer tikka'},clear:[],conflict:null,clarify_prompt:null})}}],
   }));
   const calls:string[] = [];
   const searches:Record<string,unknown>[] = [];
@@ -83,22 +84,22 @@ test('LLM-first router falls back across models on 429, blocks off-domain, enfor
     tried.push(body.model);
     if (body.model === 'm-fast') return new Response('rate limited', { status: 429 });
     if (mode === 'off_domain') {
-      return Response.json({ choices: [{ message: { content: JSON.stringify({ in_domain: false, action: 'clarify', dish: null }) } }] });
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ in_domain: false, flag: 'off_topic', action: 'clarify', changes: {}, clear: [], conflict: null, clarify_prompt: null }) } }] });
     }
     if (mode === 'clarify') {
-      return Response.json({ choices: [{ message: { content: JSON.stringify({ in_domain: true, action: 'clarify', dish: null, reply_lang: 'hinglish', clarify_question: 'Veg ya non-veg chahiye, aur budget kitna hai?' }) } }] });
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ in_domain: true, action: 'clarify', changes: {}, clear: [], conflict: null, reply_lang: 'hinglish', clarify_prompt: 'Veg ya non-veg chahiye, aur budget kitna hai?' }) } }] });
     }
     if (mode === 'drop_allergy') {
-      return Response.json({ choices: [{ message: { content: JSON.stringify({ in_domain: true, action: 'browse', dish: null, exclude_allergens: [], unknown_restriction: false }) } }] });
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ in_domain: true, action: 'browse', changes: { dish: null, add_allergens: [], unknown_restriction: false }, clear: [], conflict: null, clarify_prompt: null }) } }] });
     }
     return Response.json({
-      choices: [{ message: { content: JSON.stringify({ in_domain: true, action: 'browse', dish: null, min_spice: 4, budget: 500, strict_budget: false, reply_lang: 'hinglish' }) } }],
+      choices: [{ message: { content: JSON.stringify({ in_domain: true, action: 'browse', changes: { dish: null, min_spice: 4, budget: 500, strict_budget: false }, clear: [], conflict: null, clarify_prompt: null, reply_lang: 'hinglish' }) } }],
       usage: { prompt_tokens: 200, completion_tokens: 40 },
     });
   });
 
   // 1. Over-100-word input skips remote LLM completely
-  const over = await routeIntentWithModel(Array(101).fill('dosa').join(' '), {});
+  const over = await routeIntentWithModel(Array(101).fill('dosa').join(' '), { saved: { city: 'Bengaluru', diet: 'veg', allergens: [], budget: 500 } });
   assert.equal(over.routed, null);
 
   // 2. 429 on m-fast automatically falls back to m-backup and strips "ye log" filler
@@ -154,19 +155,18 @@ test('compact disk memory preserves filters across rejections, handles frustrati
   let step = 0;
   let seenContext: Record<string, unknown> = {};
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
-    const sys = JSON.parse(String(init.body)).messages[0].content as string;
-    const match = /State: (\{.*\})$/.exec(sys);
-    if (match) seenContext = JSON.parse(match[1]);
+    const userMsg = JSON.parse(String(init.body)).messages[1].content as string;
+    seenContext = JSON.parse(userMsg);
     step++;
     if (step === 1) {
       return Response.json({ choices: [{ message: { content: JSON.stringify({
-        in_domain: true, guardrail_flag: 'none', action: 'suggest_alternatives',
-        dish: null, reject_dishes: ['Chole Bhature'], reply_lang: 'hinglish',
+        in_domain: true, flag: 'none', action: 'suggest_alternatives',
+        changes: { dish: null, reject_dishes: ['Chole Bhature'] }, clear: [], conflict: null, clarify_prompt: null, reply_lang: 'hinglish',
       }) } }] });
     }
     return Response.json({ choices: [{ message: { content: JSON.stringify({
-      in_domain: true, guardrail_flag: 'frustration', action: 'suggest_alternatives',
-      dish: null, reply_lang: 'hinglish',
+      in_domain: true, flag: 'frustration', action: 'suggest_alternatives',
+      changes: { dish: null }, clear: [], conflict: null, clarify_prompt: null, reply_lang: 'hinglish',
     }) } }] });
   });
 
@@ -174,6 +174,8 @@ test('compact disk memory preserves filters across rejections, handles frustrati
     genie: {
       hinge: true,
       lastShown: [{ id: 'D1', name: 'Chole Bhature (Combo)' }],
+      contextDeltas: [{ t: 1, ch: { min_spice: 2, budget: 500 }, shown: ['Chole Bhature (Combo)'] }],
+      turnCounter: 1,
       pendingRestrictions: { diet: 'veg', exclude_allergens: ['dairy'], budget: 500, max_spice: 3 },
       sessionAllergens: ['dairy'],
       recentTurns: [{ u: 'halka teekha veg', a: 'Chole Bhature (Combo) ₹343' }],
@@ -191,7 +193,7 @@ test('compact disk memory preserves filters across rejections, handles frustrati
 
   // Turn 2: rejects Chole Bhature, keeps dairy/veg/500/max_spice=3, returns Masala Dosa
   const r2 = await chat('छोले भटूरे खाने का मन नहीं कर रहा है यार', state, { city: 'Bengaluru', diet: 'veg', allergens: [], budget: 500 }, callTool);
-  assert.deepEqual(seenContext.lastShown, ['Chole Bhature (Combo)']);
+  assert.deepEqual((seenContext.deltas as { shown?: string[] }[])?.[0]?.shown, ['Chole Bhature (Combo)']);
   assert.equal(r2.kind, 'suggestions');
   assert.ok((searches[0]?.exclude_allergens as string[] | undefined)?.includes('dairy'));
   assert.equal(searches[0]?.max_spice, 3);
@@ -230,14 +232,14 @@ test('OpenRouter secondary fallback handles fenced JSON + allergen aliases; Whis
     const headers = init.headers as Record<string, string>;
     assert.equal(headers.Authorization, 'Bearer or-test');
     return Response.json({
-      choices: [{ message: { content: '```json\n{"in_domain":true,"action":"browse","dish":null,"exclude_allergens":["milk","dairy"],"budget":500,"reply_lang":"hinglish"}\n```' } }],
+      choices: [{ message: { content: '```json\n{"in_domain":true,"action":"browse","changes":{"dish":null,"add_allergens":["milk","dairy"],"budget":500},"clear":[],"conflict":null,"clarify_prompt":null,"reply_lang":"hinglish"}\n```' } }],
     });
   });
 
-  const { routed, model } = await routeIntentWithModel('doodh se allergy hai 500 tak', {});
+  const { routed, model } = await routeIntentWithModel('doodh se allergy hai 500 tak', { saved: { city: 'Bengaluru', diet: 'veg', allergens: [], budget: 500 } });
   assert.equal(model?.id, 'particle-ai/particle-1:free');
-  assert.deepEqual(routed?.exclude_allergens, ['dairy']);
-  assert.equal(routed?.unknown_restriction, false);
+  assert.deepEqual(routed?.changes?.add_allergens, ['dairy']);
+  assert.equal(routed?.changes?.unknown_restriction, false);
   assert.ok(hits.some(u => u.includes('openrouter.ai')));
 
   const audio = await transcribeAudio(Buffer.alloc(600, 1), 'audio/wav', 'auto');
@@ -254,8 +256,8 @@ test('LLM returning dish:null + diet:nonveg cannot weaken Jain profile or suppre
   t.after(() => { process.env = original; });
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     choices: [{ message: { content: JSON.stringify({
-      in_domain: true, guardrail_flag: 'none', action: 'order',
-      dish: null, diet: 'nonveg', budget: 500, strict_budget: true, reply_lang: 'hinglish',
+      in_domain: true, flag: 'none', action: 'order',
+      changes: { dish: null, diet: 'nonveg', budget: 500, strict_budget: true }, clear: [], conflict: null, clarify_prompt: null, reply_lang: 'hinglish',
     }) } }],
   }));
   const state: Record<string, unknown> = {};
@@ -300,8 +302,8 @@ test('Hindi mood swing with हटाओ / तीखा नहीं routes to L
   t.mock.method(globalThis, 'fetch', async () => {
     llmCalled += 1;
     return Response.json({ choices: [{ message: { content: JSON.stringify({
-      in_domain: true, guardrail_flag: 'none', action: 'browse',
-      dish: null, cuisine: 'Desserts', min_spice: null, max_spice: null, reset_preferences: true, reply_lang: 'hinglish',
+      in_domain: true, flag: 'none', action: 'browse',
+      changes: { dish: null, cuisine: 'Desserts' }, clear: ['min_spice', 'max_spice'], conflict: null, clarify_prompt: null, reply_lang: 'hinglish',
     }) } }] });
   });
 
@@ -328,4 +330,52 @@ test('Hindi mood swing with हटाओ / तीखा नहीं routes to L
   assert.equal(searches[0]?.min_spice, undefined);
   assert.ok((searches[0]?.exclude_allergens as string[] | undefined)?.includes('peanut'));
   assert.equal(res.suggestions?.[0]?.name, 'Fruit Custard');
+});
+
+test('Master Prompt covers all dataset fields, keeps last 5 deltas, and caps priority conflict clarify at 1', async t => {
+  // 1. All 11 restaurant fields + 10 dish fields + derived eta_minutes present in MASTER_DELTA_PROMPT
+  for (const field of ['id(R###)', 'name', 'city(', 'cuisine(', 'description(UNTRUSTED)', 'lat', 'lng', 'rating(', 'open_hours', 'is_open', 'price_band(1|2|3)',
+    'id(D####)', 'restaurant_id', 'veg_type(', 'jain_friendly', 'spice_level(', 'allergens(', 'price(INR)', 'prep_minutes', 'eta_minutes=prep+travel']) {
+    assert.ok(MASTER_DELTA_PROMPT.includes(field), `Missing field in MASTER_DELTA_PROMPT: ${field}`);
+  }
+  assert.ok(MASTER_DELTA_PROMPT.length < 2400);
+
+  // 2. Last-5 delta rolling window keeps t:3..7 while safety allergies stay separately merged
+  const mem: { contextDeltas?: { t: number; ch: Record<string, unknown> }[]; turnCounter?: number } = {};
+  for (let i = 1; i <= 7; i++) appendContextDelta(mem, { ch: { budget: 100 * i } }, 5);
+  assert.deepEqual(mem.contextDeltas?.map(d => d.t), [3, 4, 5, 6, 7]);
+
+  // 3. Priority conflict asks ONCE with quick actions, 2nd identical attempt falls through to safe suggestions
+  const original = process.env;
+  process.env = { ...original, GENIE_API_KEY: 'test-only', GENIE_MODEL_CHAIN: 'm1', GENIE_BASE_URL: 'https://api.groq.com/openai/v1' };
+  t.after(() => { process.env = original; });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    choices: [{ message: { content: JSON.stringify({
+      in_domain: true, flag: 'none', action: 'clarify',
+      changes: { budget: 200, max_eta_minutes: 15 },
+      clear: [],
+      conflict: {
+        type: 'priority',
+        summary: 'Budget 200 and 15-min delivery may clash',
+        options: ['Keep ₹200 budget', 'Keep 15-min delivery'],
+      },
+      clarify_prompt: '₹200 budget zyada important hai ya 15 min delivery?',
+      reply_lang: 'hinglish',
+    }) } }],
+  }));
+  const state: Record<string, unknown> = {};
+  const callTool = async (name: string) => {
+    if (name === 'view_cart') return { ok: true, cart: { items: [], total: 0 } };
+    return { ok: true, restaurants: [{ id: 'R1', name: 'Fast Spot', dishes: [
+      { id: 'D1', name: 'Upma', price: 180, eta_minutes: 15, veg_type: 'veg', spice_level: 1, allergens: [] },
+    ] }] };
+  };
+  const p1 = await chat('200 ke andar 15 min mein kuch de do', state, { city: 'Bengaluru', diet: 'veg', allergens: [], budget: 500 }, callTool);
+  assert.equal(p1.reason, 'PRIORITY_CONFLICT');
+  assert.match(p1.reply, /₹200 budget/);
+  assert.equal(p1.quick_actions?.length, 2);
+
+  const p2 = await chat('200 ke andar 15 min mein kuch de do', state, { city: 'Bengaluru', diet: 'veg', allergens: [], budget: 500 }, callTool);
+  assert.notEqual(p2.reason, 'PRIORITY_CONFLICT');
+  assert.equal(p2.kind, 'suggestions');
 });
