@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkRestrictionsWithModel, extractIntent, routeIntentWithModel } from '../src/genie/model.js';
+import { checkRestrictionsWithModel, extractIntent, routeIntentWithModel, transcribeAudio } from '../src/genie/model.js';
 import { parseIntent } from '../src/genie/intent.js';
 import { chat } from '../src/genie.js';
 
@@ -155,7 +155,7 @@ test('compact disk memory preserves filters across rejections, handles frustrati
   let seenContext: Record<string, unknown> = {};
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
     const sys = JSON.parse(String(init.body)).messages[0].content as string;
-    const match = /Compact session state: (\{.*\})$/.exec(sys);
+    const match = /State: (\{.*\})$/.exec(sys);
     if (match) seenContext = JSON.parse(match[1]);
     step++;
     if (step === 1) {
@@ -203,4 +203,47 @@ test('compact disk memory preserves filters across rejections, handles frustrati
   assert.notEqual(r3.reason, 'OUT_OF_DOMAIN');
   assert.match(r3.reply, /Maaf kijiye/);
   assert.ok(((state.genie as { recentTurns: unknown[] }).recentTurns).length <= 3);
+});
+
+test('OpenRouter secondary fallback handles fenced JSON + allergen aliases; Whisper falls back to turbo', async t => {
+  const original = process.env;
+  process.env = {
+    ...original,
+    GENIE_API_KEY: 'groq-test',
+    GENIE_BASE_URL: 'https://api.groq.com/openai/v1',
+    GENIE_MODEL_CHAIN: 'groq-primary',
+    OPENROUTER_API_KEY: 'or-test',
+    OPENROUTER_MODEL_CHAIN: 'particle-ai/particle-1:free',
+  };
+  t.after(() => { process.env = original; });
+  const hits: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const u = String(url);
+    hits.push(u);
+    if (u.includes('audio/transcriptions')) {
+      const form = init.body as FormData;
+      const m = String(form.get('model'));
+      if (m === 'whisper-large-v3') return new Response('rate limit', { status: 429 });
+      return Response.json({ text: 'ek masala dosa dena', segments: [{ no_speech_prob: 0.01 }] });
+    }
+    if (u.includes('api.groq.com')) return new Response('rate limit', { status: 429 });
+    const headers = init.headers as Record<string, string>;
+    assert.equal(headers.Authorization, 'Bearer or-test');
+    return Response.json({
+      choices: [{ message: { content: '```json\n{"in_domain":true,"action":"browse","dish":null,"exclude_allergens":["milk","dairy"],"budget":500,"reply_lang":"hinglish"}\n```' } }],
+    });
+  });
+
+  const { routed, model } = await routeIntentWithModel('doodh se allergy hai 500 tak', {});
+  assert.equal(model?.id, 'particle-ai/particle-1:free');
+  assert.deepEqual(routed?.exclude_allergens, ['dairy']);
+  assert.equal(routed?.unknown_restriction, false);
+  assert.ok(hits.some(u => u.includes('openrouter.ai')));
+
+  const audio = await transcribeAudio(Buffer.alloc(600, 1), 'audio/wav', 'auto');
+  assert.equal(audio.ok, true);
+  if (audio.ok) {
+    assert.equal(audio.model, 'whisper-large-v3-turbo');
+    assert.equal(audio.text, 'ek masala dosa dena');
+  }
 });
