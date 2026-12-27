@@ -77,18 +77,19 @@ test('SessionContext: cumulative allergy confirm, profile edit survival, diet co
   await chat(tok, 'Order D2103');
   assert.equal((await snapshot(tok)).cart.items.length, 0);
 
-  // 3. Major diet conflict (Jain + chicken 500 ke andar): asks ONCE, 2nd turn skips lecture!
+  // 3. Major diet conflict (Jain + chicken 500 ke andar): natural copy, asks ONCE, 2nd turn skips question!
   const jain = await issue({ diet: 'jain', city: 'Bengaluru', allergens: [], budget: 600 });
   const c1 = await chat(jain, 'Ek kaam karo chicken 500 ke andar order kar do');
   assert.equal(c1.reason, 'DIET_CONFLICT');
-  assert.match(c1.reply, /Conflict/i);
-  assert.match(c1.reply, /Jain/);
+  assert.match(c1.reply, /preference Jain/i);
+  assert.match(c1.reply, /chicken/i);
   assert.ok(Array.isArray(c1.quick_actions) && c1.quick_actions.length === 2);
+  assert.equal(c1.quick_actions[1].switchDiet, 'nonveg');
   assert.equal((await snapshot(jain)).cart.items.length, 0);
 
   const c2 = await chat(jain, 'chicken 500 ke andar order kar do');
   assert.equal(c2.reason, 'DIET_CONFLICT');
-  assert.doesNotMatch(c2.reply, /Conflict detected|Conflict mila/i);
+  assert.doesNotMatch(c2.reply, /tab bhi main/i);
   assert.equal((await snapshot(jain)).cart.items.length, 0);
 
   // 4. Whisper hallucination filter

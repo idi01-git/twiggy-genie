@@ -310,6 +310,20 @@ function App() {
                                         disabled={unavailable}
                                         onClick={() => {
                                           if (action.saveAllergens?.length) void saveAllergensToProfile(action.saveAllergens);
+                                          else if (action.switchDiet && action.prompt) {
+                                            const nextDiet = action.switchDiet;
+                                            const nextPrompt = action.prompt;
+                                            void (async () => {
+                                              try {
+                                                const next = await api<Account>('profile', 'PATCH', { diet: nextDiet });
+                                                setAccount(next);
+                                                await syncCommerce(session.current);
+                                                void loadContext(session.current);
+                                                toast.success(nextDiet === 'nonveg' ? 'Preference set to Any diet' : `Preference set to ${nextDiet}`);
+                                                await send(nextPrompt);
+                                              } catch { toast.error('Could not update diet preference'); }
+                                            })();
+                                          }
                                           else if (action.openProfile) setPane('profile');
                                           else if (action.prompt) void send(action.prompt);
                                         }}

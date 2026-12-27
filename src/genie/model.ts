@@ -352,6 +352,25 @@ export async function routeIntentWithModel(
           const upper = dataOut.changes.restaurant_id.toUpperCase();
           dataOut.changes.restaurant_id = haystack.includes(` ${upper.toLowerCase()} `) ? upper : null;
         }
+        // Prevent LLM from hallucinating a cuisine (e.g. "South Indian" on "Show me jain options under 500").
+        if (dataOut.changes.cuisine) {
+          const cKey = dataOut.changes.cuisine.trim().toLowerCase();
+          const cuisineEvidence: Record<string, RegExp> = {
+            'south indian': /\bsouth\s*indian\b|\bdosa\b|\bidli\b|\bvada\b|\bupma\b|\bpongal\b|\bsambar\b|\bappam\b|\buttapam\b/,
+            'north indian': /\bnorth\s*indian\b|\bpaneer\b|\bdal\b|\broti\b|\bnaan\b|\bparatha\b|\bchole\b|\bcurry\b|\bkadhi\b|\bmakhani\b/,
+            chinese: /\bchinese\b|\bnoodles?\b|\bmanchurian\b|\bfried\s+rice\b|\bmomos?\b|\bhakka\b|\bschezwan\b|\bchilli\b/,
+            biryani: /\bbiryani\b|\bbiriyani\b|\bpulao\b/,
+            'street food': /\bstreet\s*food\b|\bchaat\b|\bpani\s*puri\b|\bbhel\b|\bpav\s*bhaji\b|\bvada\s*pav\b|\bsamosa\b|\bdahi\s*puri\b/,
+            healthy: /\bhealthy\b|\bsalad\b|\bsprouts?\b|\bmillet\b|\bkhichdi\b|\blight\b|\bhalka\b/,
+            desserts: /\bdesserts?\b|\bsweets?\b|\bmithai\b|\bmeetha\b|\bmitha\b|\bgulab\b|\brasmalai\b|\bbrownie\b|\bcustard\b|\bchikki\b|\bhalwa\b|\bkheer\b|\bice\s*cream\b|\bcake\b/,
+            dessert: /\bdesserts?\b|\bsweets?\b|\bmithai\b|\bmeetha\b|\bmitha\b|\bgulab\b|\brasmalai\b|\bbrownie\b|\bcustard\b|\bchikki\b|\bhalwa\b|\bkheer\b|\bice\s*cream\b|\bcake\b/,
+            sweet: /\bdesserts?\b|\bsweets?\b|\bmithai\b|\bmeetha\b|\bmitha\b/,
+            sweets: /\bdesserts?\b|\bsweets?\b|\bmithai\b|\bmeetha\b|\bmitha\b/,
+            seafood: /\bsea\s*food\b|\bfish\b|\bprawns?\b|\bshrimps?\b|\bcrab\b|\blobster\b|\bjhinga\b|\bmachh?li\b/,
+          };
+          const matcher = cuisineEvidence[cKey];
+          if (!matcher || !matcher.test(haystack)) dataOut.changes.cuisine = null;
+        }
       }
       dataOut.clarify_prompt = sanitizeClarify(dataOut.clarify_prompt) ?? null;
       return { routed: dataOut, model };

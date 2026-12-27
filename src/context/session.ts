@@ -2,6 +2,7 @@ export interface QuickAction {
   label: string;
   prompt?: string;
   saveAllergens?: string[];
+  switchDiet?: 'veg' | 'jain' | 'eggetarian' | 'nonveg';
   openProfile?: boolean;
 }
 
@@ -171,30 +172,24 @@ export function formatAllergyConfirmation(allergens: string[], hinglish: boolean
 export function formatDietConflict(
   dietLabel: string,
   dishName: string,
-  itemType: string,
+  _itemType: string,
   budgetNote: string,
   altLine: string | null,
   hinglish: boolean,
   sameMessage: boolean,
 ): string {
-  const lines = hinglish
-    ? [
-      'Conflict mila — cart mein kuch add nahi kiya:',
-      `• ${sameMessage ? 'Aapne bataya' : 'Saved profile diet'}: ${dietLabel}`,
-      `• Aapki request: ${dishName} (${itemType})${budgetNote}`,
-    ]
-    : [
-      'Conflict detected — nothing was added to your cart:',
-      `• ${sameMessage ? 'You stated' : 'Saved profile diet'}: ${dietLabel}`,
-      `• Requested: ${dishName} (${itemType})${budgetNote}`,
-    ];
-  if (altLine) {
-    lines.push(hinglish ? `\nSafe option: ${altLine}` : `\nSafe option: ${altLine}`);
-  }
-  lines.push(hinglish
-    ? `\nKya ${dietLabel} option dikhaun, ya diet badalne ke liye Profile update karoge?`
-    : `\nWould you like ${dietLabel} options instead, or to update your diet in Profile?`);
-  return lines.join('\n');
+  const budgetText = budgetNote ? (hinglish ? ` (${budgetNote.replace(/^ · Budget:\s*/, '').replace('≤ ', '')} tak)` : ` (${budgetNote.replace(/^ · Budget:\s*/, '')})`) : '';
+  const lead = hinglish
+    ? sameMessage
+      ? `Aapne ${dietLabel} bataya tha — kya tab bhi main ${dishName} kar doon, ya ${dietLabel} options dekhne hain${budgetText}?`
+      : `Aapka preference ${dietLabel} tha — kya tab bhi main ${dishName} kar doon, ya ${dietLabel} options dekhne hain${budgetText}?`
+    : sameMessage
+      ? `You mentioned ${dietLabel} — should I still go with ${dishName}, or show ${dietLabel} options${budgetText}?`
+      : `Your preference is ${dietLabel} — should I still go with ${dishName}, or show ${dietLabel} options${budgetText}?`;
+  if (!altLine) return lead;
+  return hinglish
+    ? `${lead}\n\nWaise ${dietLabel} mein ${altLine} mil raha hai.`
+    : `${lead}\n\n${altLine} is a ${dietLabel} option.`;
 }
 
 const silenceJunk = /^(?:thank you(?: for watching)?[.!]*|thanks for watching[.!]*|you[.!]*|subtitles by.*|amara\.org.*|altyaz[ıi] m\.?k\.?|mbc.*|bye[.!]*|\.{1,3}|,+)$/i;

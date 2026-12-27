@@ -29,6 +29,7 @@ export type QuickAction = {
   label: string;
   prompt?: string;
   saveAllergens?: string[];
+  switchDiet?: 'veg' | 'jain' | 'eggetarian' | 'nonveg';
   openProfile?: boolean;
 };
 export type SessionContext = {

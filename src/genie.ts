@@ -720,6 +720,18 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     delete memory.pendingRestrictions.max_spice;
     delete memory.lastShown;
   }
+  // When switching cleanly to safe diet options right after a diet conflict ("Show me jain options under 500"),
+  // don't keep a stale spice filter left over from the rejected chicken request.
+  if (memory.pendingConflict?.type === 'DIET_CONFLICT' && intentFromText.constraints.diet &&
+      !/\b(?:spicy|teekha|tikha|mild)\b/i.test(raw) && !intentFromText.dish) {
+    if (memory.pendingRestrictions) {
+      delete memory.pendingRestrictions.min_spice;
+      delete memory.pendingRestrictions.max_spice;
+    }
+    delete intentFromText.constraints.min_spice;
+    delete intentFromText.constraints.max_spice;
+    resetClarification(memory);
+  }
   if (!['track', 'cancel'].includes(intentFromText.action)) {
     addedAllergensThisTurn = rememberRestrictions(memory, intentFromText);
     if (addedAllergensThisTurn.length && !pendingDelta.add_allergens) {
@@ -1158,13 +1170,23 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     const label = activeDiet === 'jain' ? 'Jain' : activeDiet === 'eggetarian' ? 'Eggetarian' : 'Vegetarian';
     const itemType = dietConflict === 'egg' ? 'contains egg' : 'non-veg';
     const sameMessageConflict = Boolean(intentFromText.constraints.diet && intentFromText.constraints.diet !== 'nonveg');
+    // Don't carry a conflicting non-veg turn's spice requirement into safe Jain/Veg follow-up searches.
+    if (memory.pendingRestrictions) {
+      delete memory.pendingRestrictions.min_spice;
+      delete memory.pendingRestrictions.max_spice;
+    }
     const safeArgs = searchArgs({ ...constraints, diet: activeDiet }, quantity);
     applyRemainingBudget(safeArgs, profile, cart);
     if (cart?.restaurant?.id) safeArgs.restaurant_id = cart.restaurant.id;
-    const altRes = await tool('search_restaurants', safeArgs);
-    const alts = safeChoices(flatten(altRes), quantity);
+    let altRes = await tool('search_restaurants', safeArgs);
+    let alts = safeChoices(flatten(altRes), quantity);
+    if (!alts.length && (safeArgs.min_spice !== undefined || safeArgs.max_spice !== undefined) && usedCalls < 6) {
+      const { min_spice: _minS, max_spice: _maxS, ...relaxedSpiceArgs } = safeArgs;
+      altRes = await tool('search_restaurants', relaxedSpiceArgs);
+      alts = safeChoices(flatten(altRes), quantity);
+    }
     const topAlt = alts[0] ?? null;
-    if (alts.length) rememberChoices(alts.slice(0, 1), quantity, { ...constraints, diet: activeDiet }, true);
+    if (alts.length) rememberChoices(alts.slice(0, 1), quantity, { ...constraints, diet: activeDiet, min_spice: undefined, max_spice: undefined }, true);
     const budgetCap = constraints.budget ?? profile.budget;
     const budgetNote = budgetCap != null ? ` · Budget: ≤ ${money(budgetCap)}` : '';
     const conflictKey = `diet:${activeDiet}:${dietConflict}`;
@@ -1184,12 +1206,24 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
         Boolean(memory.hinge),
         sameMessageConflict,
       );
+      const switchTo = dietConflict === 'egg' ? 'eggetarian' : 'nonveg';
       return reply(topAlt ? 'suggestions' : 'question', formatted, {
         reason: 'DIET_CONFLICT',
         ...(topAlt ? { suggestions: [topAlt] } : {}),
         quick_actions: [
-          { label: memory.hinge ? `${label} options dikhao` : `Show ${label} options`, prompt: `Show me ${activeDiet === 'veg' ? 'vegetarian' : activeDiet} options${budgetCap != null ? ` under ${budgetCap}` : ''}` },
-          { label: memory.hinge ? 'Profile diet badlo' : 'Edit Profile diet', openProfile: true },
+          {
+            label: memory.hinge ? `${label} options dikhao` : `Show ${label} options`,
+            prompt: memory.hinge
+              ? `${label} options dikhao${budgetCap != null ? ` ${budgetCap} tak` : ''}`
+              : `Show me ${activeDiet === 'veg' ? 'vegetarian' : activeDiet} options${budgetCap != null ? ` under ${budgetCap}` : ''}`,
+          },
+          {
+            label: memory.hinge ? `Haan, tab bhi ${conflictDishLabel} chahiye` : `Yes, still show ${conflictDishLabel}`,
+            switchDiet: switchTo,
+            prompt: memory.hinge
+              ? `${conflictDishLabel}${budgetCap != null ? ` ${budgetCap} ke andar dikhao` : ' dikhao'}`
+              : `${conflictDishLabel}${budgetCap != null ? ` under ${budgetCap}` : ''}`,
+          },
         ],
         cart,
       });

@@ -271,16 +271,26 @@ test('LLM returning dish:null + diet:nonveg cannot weaken Jain profile or suppre
   };
   const r1 = await chat('Ek kaam karo chicken 500 ke andar order kar do', state, { city: 'Bengaluru', diet: 'jain', allergens: [], budget: 600 }, callTool);
   assert.equal(r1.reason, 'DIET_CONFLICT');
-  assert.match(r1.reply, /Conflict/i);
-  assert.match(r1.reply, /chicken \(non-veg\)/i);
+  assert.match(r1.reply, /preference Jain/i);
+  assert.match(r1.reply, /chicken/i);
   assert.equal(searches[0]?.diet, 'jain');
   assert.equal(r1.kind, 'suggestions');
 
-  // Repeating the same conflict skips the lecture and shows safe Jain options directly.
+  // Repeating the same conflict skips the question and shows safe Jain options directly.
   const r2 = await chat('non-veg order kar do', state, { city: 'Bengaluru', diet: 'jain', allergens: [], budget: 600 }, callTool);
   assert.equal(r2.reason, 'DIET_CONFLICT');
-  assert.doesNotMatch(r2.reply, /Conflict detected|Conflict mila/i);
+  assert.doesNotMatch(r2.reply, /tab bhi main/i);
   assert.equal(searches[1]?.diet, 'jain');
+
+  // Grounding check: LLM hallucinating cuisine="South Indian" on "Show me jain options under 500" MUST be dropped!
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    choices: [{ message: { content: JSON.stringify({
+      in_domain: true, flag: 'none', action: 'browse',
+      changes: { diet: 'jain', cuisine: 'South Indian', budget: 500 }, clear: [], conflict: null, clarify_prompt: null, reply_lang: 'en',
+    }) } }],
+  }));
+  const checked = await routeIntentWithModel('Show me jain options under 500', { saved: { city: 'Bengaluru', diet: 'jain', allergens: [], budget: 500 } });
+  assert.equal(checked.routed?.changes?.cuisine, null);
 });
 
 test('Hindi mood swing with हटाओ / तीखा नहीं routes to LLM, clears stale spice, keeps allergy and returns Desserts', async t => {
