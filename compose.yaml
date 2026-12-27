@@ -1,0 +1,11 @@
+services:
+  genie:
+    build: .
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - twiggy-data:/app/storage
+    restart: unless-stopped
+volumes:
+  twiggy-data:
+

@@ -1,0 +1,14 @@
+node_modules
+storage
+dist
+.git
+.github
+.env*
+reports
+planning
+*.zip
+*.log
+*.db*
+*.sqlite*
+*.csv
+.tmp
