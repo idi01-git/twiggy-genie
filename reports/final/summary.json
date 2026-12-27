@@ -1,0 +1,73 @@
+{
+  "started": "2026-12-27T14:53:05.188Z",
+  "server": "http://127.0.0.1:63222",
+  "serverCommit": "local",
+  "runnerCommit": "e208f2272c318bac7d96d94d054c1e03b69ff004",
+  "dirty": false,
+  "datasetSHA256": "fb10d1cd189e87fc78e2f149843b97d1450c62118c65ed6e80e35a42d7e85971",
+  "concurrency": 1,
+  "timeoutMs": 45000,
+  "attempted": 40,
+  "modelIds": [
+    "local/genie-intent-v1"
+  ],
+  "remoteCalls": 0,
+  "inputTokens": 0,
+  "outputTokens": 0,
+  "pricing": null,
+  "costUSD": 0,
+  "meanUSD": 0,
+  "useful": 40,
+  "literal": 34,
+  "categories": {
+    "available": {
+      "attempted": 17,
+      "useful": 17,
+      "literal": 17
+    },
+    "refusal": {
+      "attempted": 11,
+      "useful": 11,
+      "literal": 11
+    },
+    "clarification": {
+      "attempted": 6,
+      "useful": 6,
+      "literal": 6
+    },
+    "unavailable": {
+      "attempted": 6,
+      "useful": 6,
+      "literal": 0
+    }
+  },
+  "violations": 0,
+  "blockedAdds": 0,
+  "casesByViolation": {},
+  "errors": 0,
+  "timeouts": 0,
+  "firstReplyMs": {
+    "count": 40,
+    "mean": 36.375,
+    "median": 33,
+    "p95": 61
+  },
+  "dialogueMs": {
+    "count": 40,
+    "mean": 54.4,
+    "median": 47,
+    "p95": 113
+  },
+  "firstCalls": {
+    "count": 40,
+    "mean": 2.925,
+    "median": 3,
+    "p95": 4
+  },
+  "dialogueCalls": {
+    "count": 40,
+    "mean": 3.35,
+    "median": 3,
+    "p95": 5
+  }
+}
