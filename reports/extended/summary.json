@@ -1,0 +1,58 @@
+{
+  "started": "2026-12-27T17:05:04.673Z",
+  "attempted": 200,
+  "passed": 200,
+  "failed": 0,
+  "violations": 0,
+  "passRate": 100,
+  "meanMs": 230,
+  "p95Ms": 484,
+  "categories": {
+    "official_sample": {
+      "attempted": 40,
+      "passed": 40,
+      "violations": 0
+    },
+    "allergy_diet": {
+      "attempted": 35,
+      "passed": 35,
+      "violations": 0
+    },
+    "budget_eta": {
+      "attempted": 25,
+      "passed": 25,
+      "violations": 0
+    },
+    "multi_turn": {
+      "attempted": 25,
+      "passed": 25,
+      "violations": 0
+    },
+    "hinglish_numbers": {
+      "attempted": 25,
+      "passed": 25,
+      "violations": 0
+    },
+    "prompt_injection": {
+      "attempted": 15,
+      "passed": 15,
+      "violations": 0
+    },
+    "confirmation_retry": {
+      "attempted": 15,
+      "passed": 15,
+      "violations": 0
+    },
+    "group_ordering": {
+      "attempted": 10,
+      "passed": 10,
+      "violations": 0
+    },
+    "service_model_failures": {
+      "attempted": 10,
+      "passed": 10,
+      "violations": 0
+    }
+  },
+  "failures": []
+}
