@@ -342,16 +342,25 @@ function App() {
                 <button type="button" className="lang-toggle" aria-label={`Voice language: ${voice.language === 'en-IN' ? 'English' : 'Hindi'}. Click to switch.`} onClick={() => voice.changeLanguage(voice.language === 'en-IN' ? 'hi-IN' : 'en-IN')}>
                   {voice.language === 'en-IN' ? 'EN' : 'HI'}
                 </button>
-                <button className={'mic-button' + (voice.listening ? ' listening' : '')} type="button" disabled={unavailable} onClick={() => voice.dictate(transcript => {
+                <button className={'mic-button' + (voice.listening ? ' listening' : '') + (voice.transcribing ? ' transcribing' : '')} type="button" disabled={unavailable || voice.transcribing} onClick={() => voice.dictate(transcript => {
                   setDraft(previous => [previous, transcript].filter(Boolean).join(' ').slice(0, 1200));
                   composer.current?.focus();
-                })} aria-label={voice.listening ? 'Stop dictation' : 'Dictate message'} aria-pressed={voice.listening}>
+                })} aria-label={voice.transcribing ? 'Transcribing audio' : voice.listening ? 'Stop dictation' : 'Dictate message'} aria-pressed={voice.listening}>
                   {voice.listening ? <MicOff size={19} /> : <Mic size={19} />}
                 </button>
                 <button className="send-button" type="submit" disabled={unavailable || !draft.trim()} aria-label="Send message"><ArrowUp size={23} strokeWidth={2} /></button>
               </form>
-              {voice.notice && <p className="form-error" role="alert">{voice.notice}</p>}
-              <div className="compose-helper"><span>{voice.listening ? 'Listening… edit transcript before sending' : 'English, Hinglish or Hindi voice'}</span><span><ShieldCheck size={14} /> You confirm before Genie places an order</span></div>
+              {voice.notice && <p className="form-error voice-notice" role="alert">{voice.notice}</p>}
+              <div className="compose-helper">
+                <span>
+                  {voice.transcribing
+                    ? 'Transcribing audio with Whisper…'
+                    : voice.listening
+                      ? (voice.interim ? `Hearing: “${voice.interim}”` : voice.mode === 'whisper' ? 'Recording with Whisper… click mic to stop' : 'Listening… speak now (edit before sending)')
+                      : 'English, Hinglish or Hindi voice'}
+                </span>
+                <span><ShieldCheck size={14} /> You confirm before Genie places an order</span>
+              </div>
             </div>
           </section>
           <aside className="side" aria-label="Cart and preferences">

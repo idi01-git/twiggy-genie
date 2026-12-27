@@ -1,39 +1,99 @@
 import { useEffect, useRef, useState } from 'react';
 
 export type VoiceLanguage = 'en-IN' | 'hi-IN';
-type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
+type SpeechResultEvent = {
+  resultIndex: number;
+  results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+};
+type SpeechErrorEvent = { error?: string };
 type Recognition = {
   lang: string;
-  onresult: ((event: SpeechResult) => void) | null;
-  onerror: (() => void) | null;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: SpeechResultEvent) => void) | null;
+  onerror: ((event: SpeechErrorEvent) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
   abort: () => void;
 };
 
-const speechWindow = window as Window & { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
+const speechWindow = window as Window & {
+  SpeechRecognition?: new () => Recognition;
+  webkitSpeechRecognition?: new () => Recognition;
+};
 const SpeechRecognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
 const synthesis = window.speechSynthesis;
+
+function pickMimeType() {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+  for (const type of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']) {
+    if (MediaRecorder.isTypeSupported(type)) return type;
+  }
+  return '';
+}
+
+function micErrorMessage(error: unknown) {
+  const name = error instanceof Error ? error.name : '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'Microphone permission was blocked. Allow mic access in your browser site settings, or type your message.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'No microphone was found on this device. Connect a mic or type your message.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Your microphone is busy in another app or tab. Close it and try again.';
+  }
+  return 'Could not access the microphone. Check browser permissions or type your message.';
+}
 
 export function useVoice() {
   const [language, setLanguage] = useState<VoiceLanguage>('en-IN');
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [interim, setInterim] = useState('');
+  const [mode, setMode] = useState<'browser' | 'whisper' | null>(null);
   const [speaking, setSpeaking] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const recognition = useRef<Recognition | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const autoStopTimer = useRef<number | null>(null);
+  const preferWhisper = useRef(false);
+  const discardRecording = useRef(false);
+  const mounted = useRef(true);
   const utterance = useRef<SpeechSynthesisUtterance | null>(null);
 
-  useEffect(() => () => {
-    const input = recognition.current;
-    recognition.current = null;
-    input?.abort();
-    if (recorder.current && recorder.current.state !== 'inactive') recorder.current.stop();
-    if (utterance.current) {
-      utterance.current = null;
-      synthesis?.cancel();
+  function clearTimer() {
+    if (autoStopTimer.current != null) {
+      window.clearTimeout(autoStopTimer.current);
+      autoStopTimer.current = null;
     }
+  }
+
+  function releaseStream() {
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+  }
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimer();
+      const input = recognition.current;
+      recognition.current = null;
+      input?.abort();
+      if (recorder.current && recorder.current.state !== 'inactive') {
+        discardRecording.current = true;
+        recorder.current.stop();
+      }
+      releaseStream();
+      if (utterance.current) {
+        utterance.current = null;
+        synthesis?.cancel();
+      }
+    };
   }, []);
 
   function stopReading() {
@@ -41,46 +101,82 @@ export function useVoice() {
       utterance.current = null;
       synthesis?.cancel();
     }
-    setSpeaking(null);
+    if (mounted.current) setSpeaking(null);
   }
 
   function stopDictating() {
+    clearTimer();
     const input = recognition.current;
     recognition.current = null;
     input?.abort();
     if (recorder.current && recorder.current.state !== 'inactive') {
+      discardRecording.current = true;
       recorder.current.stop();
+    } else {
+      releaseStream();
     }
-    setListening(false);
+    if (mounted.current) {
+      setListening(false);
+      setInterim('');
+      setMode(null);
+    }
   }
 
-  // Fallback to server-side Groq Whisper when browser SpeechRecognition is unavailable (e.g. Firefox/Safari).
-  async function recordWithWhisper(onTranscript: (transcript: string) => void) {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setNotice('This browser does not support voice input. Type your request or use your keyboard’s microphone.');
+  // Fallback to server-side Groq Whisper when browser SpeechRecognition is unavailable or blocked (Brave/Edge/Firefox/Safari).
+  async function recordWithWhisper(onTranscript: (transcript: string) => void, reason?: string) {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setNotice('This browser does not support voice input here. Open on HTTPS or use your keyboard’s microphone.');
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const chunks: Blob[] = [];
-      const rec = new MediaRecorder(stream);
-      recorder.current = rec;
-      rec.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
-      rec.onstop = async () => {
+      if (!mounted.current) {
         stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      streamRef.current = stream;
+      const chunks: Blob[] = [];
+      const mimeType = pickMimeType();
+      const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      recorder.current = rec;
+      rec.ondataavailable = event => { if (event.data.size > 0) chunks.push(event.data); };
+      rec.onerror = () => {
+        clearTimer();
+        releaseStream();
         recorder.current = null;
+        if (!mounted.current) return;
         setListening(false);
-        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
-        if (!blob.size) return;
-        setNotice('Transcribing audio with Whisper…');
+        setMode(null);
+        setNotice('Audio recording failed. Please try again or type your message.');
+      };
+      rec.onstop = async () => {
+        clearTimer();
+        releaseStream();
+        recorder.current = null;
+        if (!mounted.current) return;
+        setListening(false);
+        setMode(null);
+        if (discardRecording.current) {
+          discardRecording.current = false;
+          return;
+        }
+        const type = rec.mimeType || mimeType || 'audio/webm';
+        const blob = new Blob(chunks, { type });
+        if (blob.size < 256) {
+          setNotice('No audio captured. Hold off stopping for a second while speaking, then try again.');
+          return;
+        }
+        setTranscribing(true);
+        setNotice('');
         try {
           const lang = language === 'hi-IN' ? 'hi' : 'en';
           const res = await fetch(`/api/voice/transcribe?lang=${lang}`, {
             method: 'POST',
-            headers: { 'Content-Type': blob.type || 'audio/webm' },
+            headers: { 'Content-Type': type },
             body: blob,
           });
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
+          if (!mounted.current) return;
           if (res.ok && data.ok && typeof data.text === 'string') {
             setNotice('');
             onTranscript(data.text);
@@ -88,18 +184,30 @@ export function useVoice() {
             setNotice(data.message || 'Voice transcription is unavailable. Try typing your message.');
           }
         } catch {
-          setNotice('Voice transcription failed. Try typing your message.');
+          if (mounted.current) setNotice('Voice transcription failed. Check your connection or type your message.');
+        } finally {
+          if (mounted.current) setTranscribing(false);
         }
       };
-      rec.start();
+      rec.start(250);
+      discardRecording.current = false;
+      autoStopTimer.current = window.setTimeout(() => {
+        if (recorder.current && recorder.current.state === 'recording') recorder.current.stop();
+      }, 25_000);
+      setMode('whisper');
       setListening(true);
-      setNotice('Recording… click mic again when done.');
-    } catch {
-      setNotice('Microphone permission was denied. You can type your request.');
+      setInterim('');
+      setNotice(reason ?? 'Recording with Whisper — speak now, then click the mic button to stop.');
+    } catch (error) {
+      releaseStream();
+      setMode(null);
+      setListening(false);
+      setNotice(micErrorMessage(error));
     }
   }
 
   function dictate(onTranscript: (transcript: string) => void) {
+    if (transcribing) return;
     if (recognition.current) {
       recognition.current.stop();
       return;
@@ -109,33 +217,73 @@ export function useVoice() {
       return;
     }
     setNotice('');
+    setInterim('');
     stopReading();
-    if (!SpeechRecognition) {
+    if (!SpeechRecognition || preferWhisper.current) {
       void recordWithWhisper(onTranscript);
       return;
     }
     const input = new SpeechRecognition();
     input.lang = language;
+    input.continuous = false;
+    input.interimResults = true;
     input.onresult = event => {
-      if (recognition.current === input) onTranscript(event.results[0][0].transcript);
+      if (recognition.current !== input || !mounted.current) return;
+      let live = '';
+      let finalChunk = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const res = event.results[i];
+        const text = res[0]?.transcript ?? '';
+        if (res.isFinal) finalChunk += text;
+        else live += text;
+      }
+      setInterim(live.trim());
+      if (finalChunk.trim()) onTranscript(finalChunk.trim());
     };
-    input.onerror = () => {
+    input.onerror = event => {
       if (recognition.current !== input) return;
       recognition.current = null;
+      if (!mounted.current) return;
       setListening(false);
-      void recordWithWhisper(onTranscript);
+      setInterim('');
+      setMode(null);
+      const code = event?.error ?? '';
+      if (code === 'aborted') return;
+      if (code === 'not-allowed') {
+        setNotice('Microphone permission was blocked. Allow mic access in your browser site settings, or type your message.');
+        return;
+      }
+      if (code === 'audio-capture') {
+        setNotice('No microphone was found on this device. Connect a mic or type your message.');
+        return;
+      }
+      if (code === 'no-speech') {
+        setNotice('No speech heard. Try speaking closer to the mic and click again.');
+        return;
+      }
+      if (code === 'network' || code === 'service-not-allowed') {
+        preferWhisper.current = true;
+        void recordWithWhisper(onTranscript, 'Browser speech service unavailable — switched to Whisper. Speak now, then click mic to stop.');
+        return;
+      }
+      void recordWithWhisper(onTranscript, 'Switched to Whisper recording — speak now, then click mic to stop.');
     };
     input.onend = () => {
       if (recognition.current !== input) return;
       recognition.current = null;
+      if (!mounted.current) return;
       setListening(false);
+      setInterim('');
+      setMode(null);
     };
     recognition.current = input;
     try {
       input.start();
+      setMode('browser');
       setListening(true);
     } catch {
       recognition.current = null;
+      preferWhisper.current = true;
       void recordWithWhisper(onTranscript);
     }
   }
@@ -174,5 +322,5 @@ export function useVoice() {
     setLanguage(next);
   }
 
-  return { language, changeLanguage, listening, speaking, notice, setNotice, dictate, read, stopDictating, stopReading };
+  return { language, changeLanguage, listening, transcribing, interim, mode, speaking, notice, setNotice, dictate, read, stopDictating, stopReading };
 }

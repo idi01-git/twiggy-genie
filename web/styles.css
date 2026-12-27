@@ -268,6 +268,10 @@ h1, h2, p { margin: 0; }
 }
 .mic-button { background: var(--soft); color: var(--muted); }
 .mic-button:hover, .mic-button.listening { color: var(--accent); background: var(--blush); }
+.mic-button.listening { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); animation: mic-pulse 1.4s ease-in-out infinite; }
+.mic-button.transcribing { opacity: .65; cursor: progress; }
+.voice-notice { margin-top: 8px; }
+@keyframes mic-pulse { 0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); } 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent); } }
 .send-button, .primary-button { color: var(--accent-ink); background: var(--accent-fill); transition: background-color .18s ease; }
 .send-button:not(:disabled):hover, .primary-button:not(:disabled):hover { background: var(--accent-hover); }
 .send-button:disabled { background: color-mix(in srgb, var(--accent-fill) 78%, var(--surface)); }

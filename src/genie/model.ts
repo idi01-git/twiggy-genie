@@ -223,6 +223,9 @@ export async function transcribeAudio(
   const form = new FormData();
   form.append('model', process.env.GENIE_WHISPER_MODEL || 'whisper-large-v3-turbo');
   form.append('language', language);
+  form.append('prompt', language === 'hi'
+    ? 'Indian food order in Hindi or Hinglish: dosa, idli, vada, biryani, paneer, masala, teekha, moongfali, rupees, ke andar, 30 minute mein.'
+    : 'Indian food order in English or Hinglish: dosa, idli, vada, biryani, paneer, masala, spicy, teekha, peanut, moongfali, rupees, under 300, 30 minutes.');
   form.append('file', new Blob([new Uint8Array(audio)], { type: mimeType || 'audio/webm' }), `clip.${ext}`);
   try {
     const response = await fetch(`${baseUrl}/audio/transcriptions`, {

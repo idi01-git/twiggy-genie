@@ -388,4 +388,12 @@ test('strict-judge regression: regional/medical allergies, strict-under wording,
   assert.equal(cancelled.kind, 'message');
   assert.match(cancelled.reply, /paused/i);
   assert.equal((await snapshot(c)).orders.length, 0);
+
+  // Common voice/typing spelling variants (kuchh, moongphali) must parse cleanly
+  const kuchh = parseIntent('kuchh teekha 400 ke andar');
+  assert.equal(kuchh.dish, undefined);
+  assert.equal(kuchh.constraints.min_spice, 4);
+  assert.equal(kuchh.constraints.budget, 400);
+  assert.equal(kuchh.constraints.strict_budget, true);
+  assert.ok(parseIntent('Order D2103, moongphali nahi').constraints.exclude_allergens?.includes('peanut'));
 });

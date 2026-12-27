@@ -44,6 +44,14 @@ export function normalizeMessage(raw: string) {
     .replace(/[\u0966-\u096F]/g, digit => String(digit.charCodeAt(0) - 0x966))
     .replace(hindiPattern, word => hindiTerms[word])
     .replace(/।/g, '.')
+    .replace(/\bkuchh+\b|\bkuchch\b/g, 'kuch')
+    .replace(/\b(?:teekhaa+|tikhaa+|thikha)\b/g, 'teekha')
+    .replace(/\b(?:moongphali|mungphali)\b/g, 'moongfali')
+    .replace(/\bandhar\b/g, 'andar')
+    .replace(/\b(?:rupiye|rupe)\b/g, 'rupees')
+    .replace(/\bbhejdo\b/g, 'bhej do')
+    .replace(/\bdikhado\b/g, 'dikhao')
+    .replace(/\bmangwado\b/g, 'mangwa do')
     .replace(/\u20B9\s+/g, '₹')
     .replace(/\s+/g, ' ').trim();
 }
