@@ -20,6 +20,7 @@ interface Choice {
   id: string;
   name: string;
   restaurantId: string;
+  quantity?: number;
 }
 
 interface PendingChoice {
@@ -48,6 +49,27 @@ const money = (amount: number) => `₹${rupees.format(amount)}`;
 const dishId = (dish: Json) => dish.dish_id ?? dish.id;
 const getRows = (cart?: Json): Json[] => Array.isArray(cart?.items) ? cart.items : [];
 const profileAllergens = (profile: Json): string[] => Array.isArray(profile.allergens) ? profile.allergens : [];
+
+type MealPeriod = 'breakfast' | 'lunch' | 'dinner';
+const istHour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: 'numeric', hourCycle: 'h23' });
+const mealDishes: Record<MealPeriod, RegExp> = {
+  breakfast: /\b(?:idli|dosa|poha|upma|vada|paratha)\b/i,
+  lunch: /\b(?:bowl|thali|rice|salad|khichdi|paratha)\b/i,
+  dinner: /\b(?:biryani|curry|dal|thali|noodles|kadhi|masala|bhature)\b/i,
+};
+
+export function mealPeriodAt(date: Date): MealPeriod {
+  const hour = Number(istHour.format(date));
+  if (hour >= 5 && hour < 11) return 'breakfast';
+  if (hour >= 11 && hour < 16) return 'lunch';
+  return 'dinner';
+}
+
+function requestedMealPeriod(text: string): MealPeriod | undefined {
+  if (!/\b(?:recommend(?:ations?)?|suggest(?:ions?)?|ideas?|what (?:should|can|could) i (?:eat|order|have|get))\b/i.test(text)) return;
+  const named = /\b(breakfast|lunch|dinner)\b/i.exec(text)?.[1].toLowerCase() as MealPeriod | undefined;
+  return named ?? (/\b(?:meal|food|right now|now|today)\b/i.test(text) ? mealPeriodAt(new Date()) : undefined);
+}
 
 function constraintsFor(saved: Json | undefined, update: Constraints = {}): Constraints {
   const previous: Constraints = {};
@@ -133,6 +155,7 @@ function selectedChoice(text: string, pending?: PendingChoice) {
   const numbers: Record<string, number> = {
     '1': 0, first: 0, pehla: 0, '2': 1, second: 1, dusra: 1, '3': 2, third: 2, teesra: 2, '4': 3, fourth: 3,
   };
+  if (/^\d{1,2}$/.test(clean)) return pending.choices[Number(clean) - 1];
   if (numbers[clean] !== undefined) return pending.choices[numbers[clean]];
   const matched = pending.choices.filter(choice => clean === choice.id.toLowerCase() || clean === foodKey(choice.name));
   if (matched.length === 1) return matched[0];
@@ -201,6 +224,23 @@ function combineMealConstraints(stored: Constraints, remembered: Constraints, ex
     }
   }
   return combined;
+}
+
+function eligibleUsualLine(line: Json, quantity: number, constraints: Constraints, profile: Json, cart: Json) {
+  if (!Array.isArray(line.allergens) || !validNumber(quantity, 1, 50)) return false;
+  const excluded = [...profileAllergens(profile), ...(constraints.exclude_allergens ?? [])];
+  if (line.allergens.some((allergen: string) => excluded.includes(allergen))) return false;
+  const diet = line.diet ?? line.veg_type;
+  if ((constraints.diet === 'veg' && diet !== 'veg') || (constraints.diet === 'jain' && (diet !== 'veg' || !line.jain_friendly)) ||
+      (constraints.diet === 'eggetarian' && diet === 'nonveg')) return false;
+  if (line.spice_level < (constraints.min_spice ?? 0) || line.spice_level > (constraints.max_spice ?? 5)) return false;
+  if (line.eta_minutes > (constraints.max_eta_minutes ?? Infinity)) return false;
+  if (cart.restaurant?.id && cart.restaurant.id !== line.restaurant_id) return false;
+  const existingQuantity = getRows(cart).find(row => dishId(row) === dishId(line))?.quantity ?? 0;
+  if (existingQuantity + quantity > 50) return false;
+  const filters = searchArgs(constraints, quantity);
+  applyRemainingBudget(filters, profile, cart);
+  return line.price * quantity <= (filters.max_price ?? Infinity);
 }
 
 export async function chat(text: string, state: Json, profile: Json, call: Call): Promise<ChatResult> {
@@ -278,7 +318,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
 
   function rememberChoices(rows: Json[], quantity: number, constraints: Constraints, acceptYes: boolean, replaceId?: string) {
     memory.choices = {
-      choices: rows.map(row => ({ id: dishId(row), name: row.name, restaurantId: row.restaurant_id })),
+      choices: rows.map(row => ({ id: dishId(row), name: row.name, restaurantId: row.restaurant_id, quantity: row.quantity })),
       quantity,
       constraints,
       acceptYes,
@@ -326,6 +366,10 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
   delete memory.approval;
   if (!raw || raw.length > 1200) return question('What would you like to order? Send one short message.');
   const intentFromText = parseIntent(raw);
+  const usualRequested = /\b(?:my usual(?: order| meal)?|the usual)\b/i.test(raw);
+  const explicitUsualOrder = /^(?:(?:please|can you|could you)\s+)*(?:order|reorder|add|get me)\b/i.test(raw) &&
+    !/\b(?:wait|hold on|not yet|do not|don['’]t|mat karo|ruk jao)\b/i.test(raw);
+  const mealPeriod = usualRequested ? undefined : requestedMealPeriod(raw);
   if (intentFromText.hinglish) memory.hinge = true;
 
   if (/^(?:please\s+)?(?:clear|reset) (?:my |the )?(?:remembered )?meal preferences[.!]?$/i.test(raw)) {
@@ -381,7 +425,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
   if (chosen && memory.choices) {
     const source = memory.choices.replaceId;
     intent = {
-      action: source ? 'swap' : 'order', constraints: memory.choices.constraints, quantity: memory.choices.quantity, source,
+      action: source ? 'swap' : 'order', constraints: memory.choices.constraints, quantity: chosen.quantity ?? memory.choices.quantity, source,
       dish: foodKey(chosen.name), dishId: chosen.id, restaurantId: chosen.restaurantId, hinglish: intent.hinglish,
     };
   } else if (confirmed(raw)) {
@@ -391,6 +435,12 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
     return reply('message', t('Say “review my cart” to get a fresh quote before checkout.', 'Checkout se pehle fresh quote ke liye “review my cart” likhein.'), { cart: live.cart });
   }
   delete memory.choices;
+
+  if (mealPeriod && ['order', 'browse', 'constraints'].includes(intent.action)) {
+    const genericWords = new Set(['recommendations', 'recommendation', 'ideas', 'right', 'should', 'can', 'could', 'i', 'eat', 'get', 'have', 'for', 'would', 'like', 'to', 'of']);
+    const genericDish = intent.dish?.split(' ').every(word => genericWords.has(word));
+    intent = { ...intent, action: 'browse', ...(genericDish ? { dish: undefined } : {}) };
+  }
 
   if (memory.unresolvedRestriction && !['track', 'cancel', 'cart', 'remove'].includes(intent.action)) {
     return question(t('I couldn’t verify that restriction. Which listed allergen did you mean? You can also say “reset meal preferences” to clear the request.', 'Yeh restriction verify nahi ho payi. Kaunsa listed allergen tha? Request clear karne ke liye “reset meal preferences” likh sakte hain.'), { reason: 'UNKNOWN_RESTRICTION' });
@@ -415,7 +465,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
     return reply('order', t(`Your order is ${position}.`, `Order status ${position} hai.`), { order: result.order });
   }
 
-  if (!intent.dish && !intent.dishId && !intent.cuisine && !intent.restaurant && !intent.restaurantId && !intent.light &&
+  if (!usualRequested && !mealPeriod && !intent.dish && !intent.dishId && !intent.cuisine && !intent.restaurant && !intent.restaurantId && !intent.light &&
       !Object.keys(intent.constraints).length && ['order', 'browse'].includes(intent.action)) {
     if (intent.quantity) memory.pendingQuantity = intent.quantity;
     const extracted = await extractIntent(raw, intent);
@@ -425,10 +475,12 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
   }
 
   let cart: Json | undefined;
-  if (intent.action !== 'browse') {
-    const live = await tool('view_cart');
+  let usual: Json | undefined;
+  if (intent.action !== 'browse' || usualRequested) {
+    const live = await tool('view_cart', usualRequested ? { include_usual: true } : {});
     if (!live.ok || !live.cart) return issue(live);
     cart = live.cart;
+    usual = live.usual;
   }
   const rows = getRows(cart);
   if (rows.length === 0 && cart) delete memory.focus;
@@ -440,6 +492,29 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
     ...(replaceDishId ? { replace_dish_id: replaceDishId } : {}),
     ...(cart ? { cart_version: cart.version } : {}), constraints,
   });
+
+  if (usualRequested && cart) {
+    const usualLines = getRows(usual);
+    if (!usualLines.length) return question(t('I couldn’t find an eligible usual from your delivered orders. What would you like to try today?', 'Delivered orders mein eligible usual nahi mila. Aaj kya try karein?'), { cart, reason: 'NO_USUAL' });
+    const choices = usualLines.flatMap(line => {
+      if (intent.restaurantId && line.restaurant_id !== intent.restaurantId) return [];
+      if (intent.restaurant && foodKey(line.restaurant_name) !== foodKey(intent.restaurant)) return [];
+      if (intent.cuisine && foodKey(line.category) !== foodKey(intent.cuisine)) return [];
+      const quantity = usualLines.length === 1 ? intent.quantity ?? line.quantity : line.quantity;
+      return eligibleUsualLine(line, quantity, constraints, profile, cart!) ? [{ ...line, quantity, total: line.price * quantity }] : [];
+    });
+    if (!choices.length) return question(t('Your usual doesn’t fit this cart or your current preferences. What else would you like to try?', 'Usual current cart ya preferences se match nahi karta. Koi aur dish try karein?'), { cart, reason: 'NO_MATCH' });
+    if (explicitUsualOrder && usualLines.length === 1 && !rows.length) {
+      const line = choices[0];
+      const updated = await apply(line, line.quantity, 'add');
+      if (!updated.ok) return issue(updated, cart);
+      memory.focus = dishId(line);
+      const facts = eligibilityText(line, profile, constraints);
+      return previewCart(updated.cart, `${t('From your delivered orders', 'Aapke delivered orders se')}\n${lineText(line, line.quantity)}${facts ? `\n${facts}` : ''}`);
+    }
+    rememberChoices(choices, 1, constraints, false);
+    return reply('suggestions', `${t('From your delivered orders', 'Aapke delivered orders se')}\n${choices.map((line, index) => `${index + 1}. ${lineText(line, line.quantity)}`).join('\n')}\n\n${t('Which dish would you like to add?', 'Kaunsi dish add karein?')}`, { cart, suggestions: choices });
+  }
 
   if (intent.action === 'cart') {
     if (!rows.length) return reply('message', t('Your cart is empty.', 'Cart abhi khali hai.'), { cart });
@@ -528,6 +603,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
   if (forbidden) return noMatch(intent, constraints, quantity, cart, forbidden);
 
   const params = searchArgs(constraints, quantity);
+  if (mealPeriod && !intent.sort) params.limit = 100;
   applyRemainingBudget(params, profile, cart);
   if (intent.dishId) params.query = intent.dishId;
   else if (intent.dish) params.dish_name = intent.dish;
@@ -550,13 +626,18 @@ export async function chat(text: string, state: Json, profile: Json, call: Call)
     const light = /\b(?:salad|sprouts|idli|upma|millet|khichdi)\b/i;
     options = options.sort((a, b) => Number(light.test(b.name)) - Number(light.test(a.name)));
   }
+  if (mealPeriod && !intent.sort) {
+    const mealFit = mealDishes[mealPeriod];
+    options.sort((a, b) => Number(mealFit.test(b.name)) - Number(mealFit.test(a.name)));
+  }
   if (!options.length) return noMatch(intent, constraints, quantity, cart);
   const suggestions = safeChoices(options, quantity);
   const pick = suggestions[0];
 
   if (intent.action === 'browse') {
     rememberChoices(suggestions, quantity, constraints, false);
-    return reply('suggestions', `${suggestions.map((row, index) => `${index + 1}. ${lineText(row, quantity)}`).join('\n')}\n\n${t('Which option would you like to add?', 'Kaunsi option cart mein add karni hai?')}`, { suggestions });
+    const heading = mealPeriod ? t(`Ideas for ${mealPeriod}\n`, `${mealPeriod} ke liye ideas\n`) : '';
+    return reply('suggestions', `${heading}${suggestions.map((row, index) => `${index + 1}. ${lineText(row, quantity)}`).join('\n')}\n\n${t('Which option would you like to add?', 'Kaunsi option cart mein add karni hai?')}`, { suggestions });
   }
 
   if (cart?.restaurant?.id && cart.restaurant.id !== pick.restaurant_id) {

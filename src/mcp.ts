@@ -141,7 +141,7 @@ const order = cart.extend({
   updated_at: timestamp,
   estimated_arrival: timestamp,
   cancellation_eligible: z.boolean(),
-  cancelled_reason: z.string().nullable(),
+  cancelled_reason: z.string().min(1).max(250).nullable(),
   simulated: z.literal(true),
   events: z.array(orderEvent),
 });
@@ -170,7 +170,7 @@ const eligibilityFailure = {
 };
 const pagination = {
   match_count: count.optional(),
-  next_cursor: z.string().nullable().optional(),
+  next_cursor: z.string().regex(/^\d{1,6}$/).nullable().optional(),
   reason: z.enum(['NO_ELIGIBLE_DISHES', 'CLOSED', 'WRONG_CITY']).optional(),
 };
 

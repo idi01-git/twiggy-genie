@@ -150,6 +150,7 @@ test('meal exclusions narrow profile rules, reject unknown entries and persist a
   const meal = {diet: 'veg', exclude_allergens: ['tree nuts']};
   const {cart} = await user.call('add_to_cart', {dish_id: 'D0001', constraints: meal});
   await user.add('D0002', 1, 'DIET_CONFLICT');
+  await user.call('add_to_cart', {dish_id:'D0002',constraints:{diet:'nonveg'}}, 'DIET_CONFLICT');
   await user.call('add_to_cart', {
     dish_id: 'D0003', constraints: {exclude_allergens: ['dairy']},
   }, 'ALLERGEN_CONFLICT');

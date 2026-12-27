@@ -72,7 +72,7 @@ export type Reply = {
   cart?: Cart;
   order?: Order;
 };
-export type Turn = { id: string; text: string; result?: Reply; error?: string };
+export type Turn = { id: string; text: string; reviewId?: string; result?: Reply; error?: string };
 export type Snapshot = { cart: Cart | null; orders: Order[]; event_id: number };
 export type Pane = 'cart' | 'orders' | 'profile' | 'account';
 
@@ -118,7 +118,7 @@ export async function streamChat(
   const response = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify({ text: turn.text, message_id: turn.id }),
+    body: JSON.stringify({ text: turn.text, message_id: turn.id, review_message_id: turn.reviewId ?? null }),
   });
   if (!response.ok) throw await requestError(response);
   if (!response.headers.get('content-type')?.includes('text/event-stream')) return response.json();

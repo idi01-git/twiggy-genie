@@ -124,7 +124,8 @@ function App() {
     const message = text.trim();
     if (!message || !accountReady || active.current || message.length > 1200) return;
     const generation = session.current;
-    const turn = retry ?? { id: makeTurnId(), text: message };
+    const latest = turns.at(-1);
+    const turn = retry ?? { id: makeTurnId(), text: message, reviewId: latest?.result?.preview ? latest.id : undefined };
     active.current = true;
     setBusy(true);
     setDraft('');

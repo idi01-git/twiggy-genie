@@ -560,6 +560,12 @@ function modifyCart(userId: string, profile: Profile, input: Input) {
       lines.push({ dish_id, quantity });
     }
     const constraints = { ...cart.constraints, ...suppliedConstraints };
+    const diets: Diet[] = ['jain', 'veg', 'eggetarian', 'nonveg'];
+    if (cart.constraints.diet && constraints.diet &&
+        diets.indexOf(cart.constraints.diet) < diets.indexOf(constraints.diet)) {
+      constraints.diet = cart.constraints.diet;
+    }
+    if (cart.constraints.veg_only) constraints.veg_only = true;
     if (suppliedConstraints.budget !== undefined && suppliedConstraints.strict_budget === undefined) constraints.strict_budget = false;
     if (suppliedConstraints.exclude_allergens) {
       constraints.exclude_allergens = [...new Set([...(cart.constraints.exclude_allergens ?? []), ...suppliedConstraints.exclude_allergens])].sort();
@@ -633,13 +639,13 @@ function placeOrder(userId: string, profile: Profile, input: Input) {
     const digest = hash(input.confirmation_id);
     const confirmation = one<Confirmation>('SELECT * FROM commerce_confirmations WHERE user_id = ? AND digest = ?', userId, digest);
     if (!confirmation) return fail('INVALID_CONFIRMATION', 'Review the cart to get a valid confirmation ID.');
+    const at = now();
+    if (at >= confirmation.expires_at) return fail('PREVIEW_EXPIRED', 'That checkout review expired. Review the cart again.');
     if (confirmation.consumed_at !== null) {
       const order = confirmation.order_id && getOrder(userId, confirmation.order_id);
       return order ? { ok: true, order: orderProjection(order), replayed: true } : fail('CONFIRMATION_USED', 'That approval was used. Review the current confirmation before continuing.');
     }
     if (confirmation.revoked) return fail(confirmation.revoked, 'Your checkout review is out of date. Review the current cart again.');
-    const at = now();
-    if (at >= confirmation.expires_at) return fail('PREVIEW_EXPIRED', 'That checkout review expired. Review the cart again.');
     const cart = loadCart(userId);
     const original = JSON.parse(confirmation.quote) as Quote;
     if (original.cart.version !== cart.version || original.profile_revision !== (profile.revision ?? 0)) {

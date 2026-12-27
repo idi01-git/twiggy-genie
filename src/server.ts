@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { authenticate, initAuth, issueToken, readProfile, registerAuth, revokeToken } from './auth.js';
 import { commerceSnapshot, execute, initCommerce, listOrders, tick } from './commerce.js';
 import { chat } from './genie.js';
+import { confirmed } from './genie/intent.js';
 import { handleMcp, openTools, validateInput } from './mcp.js';
 
 const env = process.env;
@@ -141,6 +142,7 @@ app.get('/api/events',(req,res) => {
 const turnSchema = z.object({
   text:z.string().trim().min(1).max(2000),
   message_id:z.string().min(1).max(128).default(()=>randomUUID()),
+  review_message_id:z.string().min(1).max(128).nullable().optional(),
 });
 const active = new Set<string>();
 function safe<T>(value:T): T {
@@ -151,7 +153,7 @@ app.get('/api/chat',(_req,res) => {
   res.json({messages:rows.reverse().map(r=>({id:r.message_id,text:r.text,result:JSON.parse(String(r.response))}))});
 });
 app.post('/api/chat',async(req,res) => {
-  const {text,message_id} = turnSchema.parse(req.body);
+  const {text,message_id,review_message_id} = turnSchema.parse(req.body);
   const user:string = res.locals.user;
   const old = db.prepare('SELECT text,response FROM turns WHERE user_id=? AND message_id=?').get(user,message_id);
   if (old) {
@@ -167,6 +169,14 @@ app.post('/api/chat',async(req,res) => {
   if (state.revision !== profile.revision) {
     delete state.genie;
     state.revision = profile.revision;
+  }
+  // Browser consent must refer to the actual card in that tab, even if another
+  // tab has already generated a newer preview with identical line items.
+  if (confirmed(text) && state.genie?.approval &&
+      (!req.headers.authorization || review_message_id !== undefined) &&
+      review_message_id !== state.lastReview) {
+    res.status(409).json({message:'This review has changed. Ask Genie to review your cart again.'});
+    return;
   }
   const token = issueToken(user,90);
   active.add(user);
@@ -187,6 +197,7 @@ app.post('/api/chat',async(req,res) => {
       return value;
     });
     const response = safe({...result,trace});
+    state.lastReview = result.preview ? message_id : null;
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare('INSERT OR REPLACE INTO chats(user_id,state) VALUES(?,?)').run(user,JSON.stringify(state));

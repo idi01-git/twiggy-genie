@@ -4,6 +4,19 @@ import assert from 'node:assert/strict';
 import { api, base, chat, issue, request, snapshot, veg } from './http.js';
 import { dishes } from '../eval/catalogue.js';
 
+test('consent from an older chat tab cannot approve a newer review', async () => {
+  const token = await issue({...veg,budget:700});
+  const first = randomUUID();
+  const second = randomUUID();
+  await chat(token,'Order D2114',first);
+  await chat(token,'Make it two',second);
+  const stale = await request('/api/chat',token,{text:'yes',review_message_id:first});
+  assert.equal(stale.status,409);
+  assert.equal((await snapshot(token)).orders.length,0);
+  const accepted = await api('chat',token,{text:'yes',review_message_id:second});
+  assert.equal(accepted.order.total,544);
+});
+
 test('fresh clarification, grounded milder swap, changed quantity and refusal', async () => {
   const token = await issue({...veg, budget: 1500});
   const question = await chat(token, 'make it two');
