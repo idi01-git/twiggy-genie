@@ -50,7 +50,14 @@ const numbers: Record<string, number> = {
 };
 const amount = '[0-9]+(?:,[0-9]{2,3})*(?:\\.[0-9]+)?';
 const count = `(?:${amount}|${Object.keys(numbers).join('|')})`;
-const getNumber = (value?: string) => value === undefined ? undefined : numbers[value] ?? wordsToNumber(value);
+const getNumber = (value?: string): number | undefined => {
+  if (value === undefined) return undefined;
+  if (value.startsWith('-')) {
+    const abs = getNumber(value.slice(1));
+    return abs === undefined ? undefined : -Math.abs(abs);
+  }
+  return numbers[value] ?? wordsToNumber(value);
+};
 
 const cuisines: [RegExp, string][] = [
   [/\bsouth indian\b/, 'South Indian'], [/\bnorth indian\b/, 'North Indian'],
@@ -314,11 +321,11 @@ export function parseIntent(raw: string): Intent {
   }
 
   const quantityPatterns = [
-    new RegExp(`\\b(?:make (?:it|that|them)|(?:set|change|update)\\s+(?:the )?(?:quantity|it|that|them))\\s+(?:to\\s+)?(${count})\\b`, 'i'),
+    new RegExp(`\\b(?:make (?:it|that|them)|(?:set|change|update)\\s+(?:the )?(?:quantity|it|that|them))\\s+(?:to\\s+)?(-?${count})\\b`, 'i'),
     new RegExp(`\\b(${count})\\s+(?:kar\\s*do|kardo|hi chahiye|hi)\\b`, 'i'),
     new RegExp(`\\bfor\\s+(${count})\\s*(?:people|persons?|friends?|guests?|portions?|plates?)\\b`, 'i'),
-    new RegExp(`(?:^|\\b(?:order|give me|get me|add|want|need|only|just|sirf|mujhe)\\s+)(?:x\\s*)?(${count})\\b`, 'i'),
-    new RegExp(`\\b(?:qty|quantity)\\s*(?:[:=]|of|to)?\\s*(${count})\\b|\\bx\\s*(${count})\\b|\\b(${count})\\s*x\\b`, 'i'),
+    new RegExp(`(?:^|\\b(?:order|give me|get me|add|want|need|only|just|sirf|mujhe)\\s+)(?:x\\s*)?(-?${count})\\b`, 'i'),
+    new RegExp(`\\b(?:qty|quantity)\\s*(?:[:=]|of|to)?\\s*(-?${count})\\b|\\bx\\s*(-?${count})\\b|\\b(${count})\\s*x\\b`, 'i'),
   ];
   const lineQuantity = new RegExp(`\\b(?:make|set|change)\\s+(?:the\\s+)?([\\p{L}][\\p{L}\\d -]+?)\\s+(?:to\\s+)?(${count})\\b`, 'iu').exec(queryText);
   if (lineQuantity && !/^(?:it|that|them|quantity|double|sure|the total|my budget)$/.test(lineQuantity[1])) {

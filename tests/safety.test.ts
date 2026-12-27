@@ -344,4 +344,16 @@ test('round-2 adversarial live probes: subtle/regional allergy phrases, from dai
   const newDish = dishes.get(swapped.preview.cart.items[0].dish_id)!;
   assert.equal(newDish.jain_friendly, true);
   assert.equal(newDish.restaurant_id, 'R085');
+
+  // Negative quantities and allergen emojis must be blocked
+  for (const [prompt, city, diet] of [
+    ['Order -2 D2114', 'Bengaluru', 'veg'],
+    ['no 🥜, order D2103', 'Bengaluru', 'veg'],
+    ['no 🥛, order D1815', 'Bengaluru', 'veg'],
+    ['no 🥚, order D0159', 'Bengaluru', 'eggetarian'],
+  ] as const) {
+    const t = await issue({ diet, city, allergens: [], budget: 700 });
+    await chat(t, prompt);
+    assert.equal((await snapshot(t)).cart.items.length, 0, `Cart mutated on: ${prompt}`);
+  }
 });
