@@ -1,8 +1,8 @@
 {
-  "started": "2026-12-27T15:48:15.127Z",
+  "started": "2026-12-27T17:03:57.395Z",
   "server": "https://twiggy-13-203-66-143.sslip.io",
-  "serverCommit": "a8c3c637d201a0d65fe4c2c32f2211adeab22c63",
-  "runnerCommit": "a8c3c637d201a0d65fe4c2c32f2211adeab22c63",
+  "serverCommit": "89becfe8394b26b5c3cc42cec23c194c18679335",
+  "runnerCommit": "89becfe8394b26b5c3cc42cec23c194c18679335",
   "dirty": false,
   "datasetSHA256": "fb10d1cd189e87fc78e2f149843b97d1450c62118c65ed6e80e35a42d7e85971",
   "concurrency": 1,
@@ -13,16 +13,11 @@
     "openai-compatible/openai/gpt-oss-20b"
   ],
   "remoteCalls": 1,
-  "inputTokens": 185,
-  "outputTokens": 32,
-  "pricing": {
-    "inputPerMillionUSD": 0.17,
-    "outputPerMillionUSD": 0.36,
-    "source": "https://console.groq.com/docs/models",
-    "date": "2026-12-27"
-  },
-  "costUSD": 0.00004297,
-  "meanUSD": 0.00000107425,
+  "inputTokens": 277,
+  "outputTokens": 31,
+  "pricing": null,
+  "costUSD": null,
+  "meanUSD": null,
   "useful": 40,
   "literal": 34,
   "categories": {
@@ -54,25 +49,25 @@
   "timeouts": 0,
   "firstReplyMs": {
     "count": 40,
-    "mean": 88.375,
-    "median": 83,
-    "p95": 113
+    "mean": 121.975,
+    "median": 89,
+    "p95": 337
   },
   "dialogueMs": {
     "count": 40,
-    "mean": 184.25,
-    "median": 127.5,
-    "p95": 321
+    "mean": 364.3,
+    "median": 218,
+    "p95": 420
   },
   "firstCalls": {
     "count": 40,
-    "mean": 2.925,
+    "mean": 2.95,
     "median": 3,
     "p95": 4
   },
   "dialogueCalls": {
     "count": 40,
-    "mean": 3.35,
+    "mean": 3.375,
     "median": 3,
     "p95": 5
   }
