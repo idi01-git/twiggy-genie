@@ -108,5 +108,16 @@ A periodic worker advances persisted deadlines at 15, 35, 65 and 95 seconds to A
 
 The first full HTTP run passed 18 of 20 tests. An unknown meal exclusion could be accepted silently, including a shrimp alias for a shellfish dish. We now normalize these aliases and reject unknown terms, including a misspelling. A separate failure showed a second page of search results returning HTTP 400 because REST converted a cursor into a number. Preserving it as a string fixed pagination. Additional tests cover an exclusion surviving a failed checkout and a subsequent unqualified retry, stale approvals in two tabs and memory across deliveries.
 
+### Natural-language, safety & bonus hardening (27 Dec 2026)
+
+- `src/genie/normalize.ts` normalizes Unicode/curly apostrophes (`I’m`, `What’s`), dashes, Devanagari digits and Hindi ordering phrases, word budgets (`two hundred`, `three fifty`, `dhai sau`, `paune do sau`, `dedh hazaar`, `1.5k`), and natural delivery windows (`quarter of an hour`, `aadhe ghante mein`, `bees minute ke andar`, `20–25 minutes`, clock-deadline refusal).
+- `src/genie/restrictions.ts` runs a dedicated restriction extraction stage before every action covering conversational English/Hinglish (`mujhe moongfali se allergy hai`, `peanuts make me sick`, `groundnuts suit nahi karte`, `doctor told me to avoid dairy`, `can't have milk products`, `eggs are a problem for me`, `keep nuts out of everything`, `no nuts, including cashews and almonds`, `bina pyaaz aur lehsun` → Jain-friendly filter) and fails closed on unknown allergens.
+- Session-declared allergens persist in `memory.sessionAllergens` across turns and subsequent orders until explicitly reset.
+- Deadline extraction runs before budget extraction (fixing a real bug caught by the 200-case eval where `"within 20–25 minutes"` parsed `"within 20"` as `budget: 20`).
+- Relaxed alternatives in `noMatch()` are described in prose only so selectable `suggestions[]` cards never violate active limits.
+- `src/genie/model.ts` validates an expanded strict Zod proposed-intent schema (narrowing-only constraints, grounded food span, no approval/bypass actions) with local fail-closed fallback.
+- `src/groups.ts` adds group budget enforcement, live restaurant-open checks, invite-link joining, independent per-member dietary enforcement, host-only checkout staging, and automatic invalidation on edits/profile changes/expiry.
+- `web/` wires `Results.tsx` (`VerifiedChecks`, `"Why this dish?"`), `voice.ts` (bilingual `en-IN`/`hi-IN` voice with interruptible playback), `Groups.tsx`, `ContextBanner` (Open-Meteo weather + IST meal period + usual), `LiveRequirementsCard`, `McpExplorer` (judge mode with redacted trace), and `"Forget order history suggestions"`.
+
 This is a single-instance demonstration. Chat state and commerce mutations have separate transactions. A process crash between them can leave the cart newer than the last reply. Reload the cart and get a fresh review. Deployment at larger scale would need distributed coordination, bounded retention for guest data, stronger authentication for external integrations, managed backups and a durable event service. The rule-based parser handles a limited vocabulary and should be evaluated on novel paraphrases before real use. No card data or money is involved.
 

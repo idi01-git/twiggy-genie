@@ -172,6 +172,7 @@ const pagination = {
   match_count: count.optional(),
   next_cursor: z.string().regex(/^\d{1,6}$/).nullable().optional(),
   reason: z.enum(['NO_ELIGIBLE_DISHES', 'CLOSED', 'WRONG_CITY']).optional(),
+  conflict_hint: z.string().max(120).optional(),
 };
 
 const tools = {

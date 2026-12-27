@@ -1,51 +1,48 @@
 import {
-  ArrowRight, ArrowUp, ShoppingBasket as Basket, CircleAlert, Clock3, Leaf, MapPin, Mic, MicOff, PackageCheck,
-  Plus, RotateCcw, ShieldCheck, Sparkles, UserRound, Volume2,
+  ArrowUp, ShoppingBasket as Basket, CircleAlert, Code2, MapPin, Mic, MicOff, PackageCheck,
+  RotateCcw, ShieldCheck, Sparkles, UserRound, Users, Volume2, VolumeX,
 } from 'lucide-react';
 import { createRoot } from 'react-dom/client';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  allergenName, api, loadAccount, portionCount, rupees, streamChat,
-  type Account, type Cart, type Order, type Pane, type Profile, type Snapshot, type Trace, type Turn,
+  api, loadAccount, portionCount, streamChat,
+  type Account, type Cart, type MealContext, type Order, type Pane, type Profile, type Snapshot, type Trace, type Turn,
 } from './api.js';
-import { AccountForm, CartPanel, Checkout, GenieMark, Modal, OrderList, OrderSummary, PreferencesCard, ProfileForm, ToolTrace, Welcome } from './components.js';
+import {
+  AccountForm, CartPanel, Checkout, ContextBanner, GenieMark, LiveRequirementsCard, McpExplorer,
+  Modal, OrderList, OrderSummary, PreferencesCard, ProfileForm, ToolTrace, Welcome,
+} from './components.js';
+import { GroupsPanel } from './Groups.js';
+import { DishCard, VerifiedChecks } from './Results.js';
+import { useVoice } from './voice.js';
 import './styles.css';
 
-type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
-type Recognition = {
-  lang: string;
-  onresult: ((event: SpeechResult) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-};
-const speechWindow = window as Window & { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
-const SpeechRecognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
 const makeTurnId = () => crypto.randomUUID();
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Please try again.';
+const initialGroupInvite = () => new URLSearchParams(window.location.search).get('group') ?? '';
 
 function App() {
   const [account, setAccount] = useState<Account | null>(null);
+  const [context, setContext] = useState<MealContext | null>(null);
   const [cart, setCart] = useState<Cart | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [pane, setPane] = useState<Pane | null>(null);
+  const [pane, setPane] = useState<Pane | null>(() => initialGroupInvite() ? 'groups' : null);
+  const [groupInvite] = useState(initialGroupInvite);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [startupError, setStartupError] = useState('');
   const [liveTrace, setLiveTrace] = useState<Trace[]>([]);
   const [liveText, setLiveText] = useState('');
-  const [listening, setListening] = useState(false);
-  const [voiceError, setVoiceError] = useState('');
-  const recognition = useRef<Recognition | null>(null);
+  const voice = useVoice();
   const active = useRef(false);
   const snapshotId = useRef(-1);
   const session = useRef(0);
   const composer = useRef<HTMLTextAreaElement>(null);
   const tail = useRef<HTMLDivElement>(null);
   const latestOrder = orders.find(order => order.status !== 'CANCELLED' && order.status !== 'DELIVERED');
+  const allTraces = turns.flatMap(turn => turn.result?.trace ?? []);
   const accountReady = account !== null;
   const unavailable = !accountReady || busy;
 
@@ -63,11 +60,19 @@ function App() {
     if (orderResult.status === 'fulfilled') setOrders(orderResult.value.orders);
   }
 
+  async function loadContext(generation: number) {
+    try {
+      const data = await api<MealContext>('context');
+      if (session.current === generation) setContext(data);
+    } catch { /* weather/context is optional */ }
+  }
+
   async function initialize() {
     const generation = ++session.current;
     snapshotId.current = -1;
     setStartupError('');
     setAccount(null);
+    setContext(null);
     setCart(null);
     setOrders([]);
     setTurns([]);
@@ -82,6 +87,7 @@ function App() {
         setTurns(history.value.messages.map(message => ({ ...message, id: message.id ?? makeTurnId() })));
       }
       setAccount(nextAccount);
+      void loadContext(generation);
     } catch (error) {
       if (session.current === generation) setStartupError(errorText(error));
     }
@@ -129,7 +135,7 @@ function App() {
     active.current = true;
     setBusy(true);
     setDraft('');
-    setVoiceError('');
+    voice.setNotice('');
     setLiveTrace([]);
     setLiveText('');
     if (retry) {
@@ -173,13 +179,19 @@ function App() {
     });
     setAccount(next);
     await syncCommerce(session.current);
+    void loadContext(session.current);
     setPane(null);
+  }
+
+  async function forgetMemory() {
+    await api('memory', 'DELETE', {});
+    void loadContext(session.current);
   }
 
   async function signIn(mode: 'login' | 'signup', email: string, password: string) {
     const profile = account?.profile;
     const signupProfile = mode === 'signup' && profile
-      ? { city: profile.city, address: profile.address, diet: profile.diet, budget: profile.budget, allergens: profile.allergens, lat:profile.lat, lng:profile.lng }
+      ? { city: profile.city, address: profile.address, diet: profile.diet, budget: profile.budget, allergens: profile.allergens, lat: profile.lat, lng: profile.lng }
       : undefined;
     await api('auth/' + mode, 'POST', { email, password, profile: signupProfile });
     setPane(null);
@@ -194,44 +206,14 @@ function App() {
     await initialize();
   }
 
-  function dictate() {
-    if (!SpeechRecognition) return;
-    if (listening) {
-      recognition.current?.stop();
-      return;
-    }
-    setVoiceError('');
-    const input = new SpeechRecognition();
-    input.lang = 'en-IN';
-    input.onresult = event => {
-      setDraft(previous => [previous, event.results[0][0].transcript].filter(Boolean).join(' ').slice(0, 1200));
-      composer.current?.focus();
-    };
-    input.onerror = () => setVoiceError('Voice input is unavailable. You can still type your request.');
-    input.onend = () => setListening(false);
-    recognition.current = input;
-    try {
-      input.start();
-      setListening(true);
-    } catch {
-      setVoiceError('Voice input is unavailable. You can still type your request.');
-    }
-  }
-
-  function readReply(reply: string) {
-    const synthesis = window.speechSynthesis;
-    if (synthesis.speaking) {
-      synthesis.cancel();
-      return;
-    }
-    const utterance = new SpeechSynthesisUtterance(reply);
-    utterance.lang = 'en-IN';
-    synthesis.speak(utterance);
-  }
-
   function sendFromPane(text: string) {
     setPane(null);
     void send(text);
+  }
+
+  function stageGroupReview() {
+    setPane(null);
+    void syncCommerce(session.current).then(() => send('Review my cart'));
   }
 
   const cartCount = portionCount(cart);
@@ -250,6 +232,8 @@ function App() {
             <button className="nav-button mobile-cart" type="button" aria-label={`Cart, ${cartCount} items`} onClick={() => setPane('cart')}>
               <Basket size={19} strokeWidth={1.8} /><b>{cartCount}</b>
             </button>
+            <button className="nav-button" type="button" onClick={() => setPane('groups')} aria-label="Group order"><Users size={18} strokeWidth={1.8} /><span>Group</span></button>
+            <button className="nav-button" type="button" onClick={() => setPane('mcp')} aria-label="MCP inspector"><Code2 size={18} strokeWidth={1.8} /><span>MCP</span></button>
             <button className="nav-button" type="button" onClick={() => setPane('orders')} aria-label="Orders"><PackageCheck size={18} strokeWidth={1.8} /><span>Orders</span></button>
             <button className="account-button" type="button" disabled={unavailable} onClick={() => setPane('account')} aria-label={account?.guest === false ? 'Account' : 'Sign in'}>
               <UserRound size={17} strokeWidth={1.8} /><span>{account?.guest === false ? 'Account' : 'Sign in'}</span>
@@ -260,6 +244,7 @@ function App() {
       <main className="workspace">
         <div className="work-grid">
           <section className="chat" aria-label="Chat with Genie">
+            <ContextBanner context={context} disabled={unavailable} onPrompt={send} />
             {turns.length ? (
               <>
                 <div className="conversation-head">
@@ -270,29 +255,35 @@ function App() {
                   {turns.map((turn, index) => {
                     const latest = index === turns.length - 1;
                     const result = turn.result;
+                    const reading = voice.speaking === turn.id;
                     return (
                       <article className="chat-turn" key={turn.id}>
                         <div className="user-message">{turn.text}</div>
                         <div className="reply">
                           <GenieMark size={16} />
                           <div className="reply-body">
-                            <div className="reply-name">Genie{result?.reply && 'speechSynthesis' in window && <button type="button" className="small-icon" aria-label="Read reply aloud" onClick={() => readReply(result.reply)}><Volume2 size={15} /></button>}</div>
+                            <div className="reply-name">
+                              Genie
+                              {result?.reply && (
+                                <button type="button" className="small-icon" aria-label={reading ? 'Stop reading aloud' : 'Read reply aloud'} onClick={() => voice.read(turn.id, result.reply)}>
+                                  {reading ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                                </button>
+                              )}
+                            </div>
                             {result ? (
                               <>
                                 <p className="reply-text">{result.reply}</p>
+                                <VerifiedChecks result={result} />
                                 {result.suggestions && result.suggestions.length > 0 && <div className="dish-list">
-                                  {result.suggestions.map(dish => <div className="dish-card" key={dish.dish_id}>
-                                    <span className="dish-name"><strong>{dish.name}</strong><small>{dish.restaurant_name}</small></span>
-                                    <span className="dish-info">
-                                      <strong>{rupees(dish.total ?? dish.price * dish.quantity)}</strong>
-                                      <small><Clock3 size={13} /> {dish.eta_minutes} min</small>
-                                    </span>
-                                    {latest && <button type="button" className="dish-add" aria-label={'Choose ' + dish.name} disabled={unavailable} onClick={() => void send('Add ' + dish.dish_id)}><Plus size={18} /></button>}
-                                    <div className="dish-facts">
-                                      {dish.veg_type === 'veg' && <span><Leaf size={13} /> Vegetarian</span>}
-                                      <span>{dish.allergens?.length ? 'Listed allergens: ' + dish.allergens.map(allergenName).join(', ') : 'No allergens listed'}</span>
-                                    </div>
-                                  </div>)}
+                                  {result.suggestions.map(dish => (
+                                    <DishCard
+                                      key={dish.dish_id}
+                                      dish={dish}
+                                      selectable={latest}
+                                      disabled={unavailable}
+                                      onSelect={() => void send('Add ' + dish.dish_id)}
+                                    />
+                                  ))}
                                 </div>}
                                 {latest && result.preview && <Checkout preview={result.preview} stale={cart != null && result.preview.cart.version !== cart.version} disabled={unavailable} onSend={send} />}
                                 {result.order && <div aria-live="polite"><OrderSummary order={orders.find(o => o.id === result.order?.id) ?? result.order} onOpen={() => setPane('orders')} /></div>}
@@ -320,7 +311,7 @@ function App() {
               <form className="composer" onSubmit={handleSubmit}>
                 <Sparkles className="compose-spark" size={21} strokeWidth={1.7} aria-hidden="true" />
                 <textarea ref={composer} rows={1} aria-label="Message Genie" maxLength={1200}
-                  placeholder={turns.length ? 'Message Genie…' : 'Try “Find me something spicy under ₹300”'}
+                  placeholder={turns.length ? 'Message Genie…' : 'Try “₹300 ke andar kuch teekha veg, moongfali nahi”'}
                   value={draft} onChange={event => setDraft(event.target.value)}
                   onKeyDown={event => {
                     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -328,17 +319,24 @@ function App() {
                       void send(draft);
                     }
                   }} />
-                {SpeechRecognition && <button className={'mic-button' + (listening ? ' listening' : '')} type="button" disabled={unavailable} onClick={dictate} aria-label={listening ? 'Stop dictation' : 'Dictate message'} aria-pressed={listening}>
-                  {listening ? <MicOff size={19} /> : <Mic size={19} />}
-                </button>}
+                <button type="button" className="lang-toggle" aria-label={`Voice language: ${voice.language === 'en-IN' ? 'English' : 'Hindi'}. Click to switch.`} onClick={() => voice.changeLanguage(voice.language === 'en-IN' ? 'hi-IN' : 'en-IN')}>
+                  {voice.language === 'en-IN' ? 'EN' : 'HI'}
+                </button>
+                <button className={'mic-button' + (voice.listening ? ' listening' : '')} type="button" disabled={unavailable} onClick={() => voice.dictate(transcript => {
+                  setDraft(previous => [previous, transcript].filter(Boolean).join(' ').slice(0, 1200));
+                  composer.current?.focus();
+                })} aria-label={voice.listening ? 'Stop dictation' : 'Dictate message'} aria-pressed={voice.listening}>
+                  {voice.listening ? <MicOff size={19} /> : <Mic size={19} />}
+                </button>
                 <button className="send-button" type="submit" disabled={unavailable || !draft.trim()} aria-label="Send message"><ArrowUp size={23} strokeWidth={2} /></button>
               </form>
-              {voiceError && <p className="form-error" role="alert">{voiceError}</p>}
-              <div className="compose-helper"><span>English or Hinglish</span><span><ShieldCheck size={14} /> You confirm before Genie places an order</span></div>
+              {voice.notice && <p className="form-error" role="alert">{voice.notice}</p>}
+              <div className="compose-helper"><span>{voice.listening ? 'Listening… edit transcript before sending' : 'English, Hinglish or Hindi voice'}</span><span><ShieldCheck size={14} /> You confirm before Genie places an order</span></div>
             </div>
           </section>
           <aside className="side" aria-label="Cart and preferences">
             <CartPanel cart={cart} busy={unavailable} onSend={send} />
+            <LiveRequirementsCard profile={account?.profile} trace={allTraces} />
             {latestOrder && <OrderSummary order={latestOrder} onOpen={() => setPane('orders')} />}
             {account && <PreferencesCard profile={account.profile} onOpen={() => { if (!busy) setPane('profile'); }} />}
           </aside>
@@ -350,7 +348,9 @@ function App() {
       </main>
       {pane === 'cart' && <Modal title="Cart" onClose={() => setPane(null)}><CartPanel cart={cart} busy={unavailable} onSend={sendFromPane} /></Modal>}
       {pane === 'orders' && <Modal title="Your orders" onClose={() => setPane(null)}><OrderList orders={orders} connected={connected} busy={unavailable} onSend={sendFromPane} /></Modal>}
-      {pane === 'profile' && account && <Modal title="Delivery & preferences" onClose={() => setPane(null)}><ProfileForm profile={account.profile} onSave={saveProfile} /></Modal>}
+      {pane === 'groups' && <Modal title="Group order" onClose={() => setPane(null)}><GroupsPanel initialInvite={groupInvite} hostBudget={account?.profile.budget ?? null} onStageReview={stageGroupReview} /></Modal>}
+      {pane === 'mcp' && <Modal title="MCP tools & trace" onClose={() => setPane(null)}><McpExplorer traces={allTraces} /></Modal>}
+      {pane === 'profile' && account && <Modal title="Delivery & preferences" onClose={() => setPane(null)}><ProfileForm profile={account.profile} onSave={saveProfile} onForgetMemory={forgetMemory} /></Modal>}
       {pane === 'account' && account && <Modal title="Your account" onClose={() => setPane(null)}><AccountForm account={account} onAuth={signIn} onLogout={signOut} /></Modal>}
     </>
   );

@@ -18,6 +18,15 @@ export type Profile = {
 };
 
 export type Account = { profile: Profile; email: string | null; guest: boolean };
+export type Preferences = {
+  orders_count: number;
+  favourite_restaurant: string | null;
+  preferred_spice: number | null;
+  typical_spend: number | null;
+  top_dishes: Array<{ dish_id: string; name: string; count: number }>;
+};
+export type MealContext = { period: string; weather: string | null; city: string; prompt: string; usual: string | null; preferences?: Preferences; favourites?: Array<Dish & { eligible?: boolean }> };
+export type TokenMeta = { id: string; label: string; created_at: string | null; expires_at: string };
 export type Dish = {
   dish_id: string;
   name: string;
@@ -30,6 +39,11 @@ export type Dish = {
   allergens: string[];
   veg_type: 'veg' | 'egg' | 'nonveg';
   spice_level: number;
+  jain_friendly?: boolean;
+  prep_minutes?: number;
+  travel_minutes?: number;
+  rating?: number;
+  restaurant_id?: string;
 };
 
 export type Cart = {
@@ -62,11 +76,12 @@ export type Preview = {
   stage: number;
 };
 
-export type Trace = { name: string; ms: number; result?: { ok?: boolean; code?: string } };
+export type Trace = { name: string; ms: number; input?: Record<string, unknown>; result?: Record<string, unknown> & { ok?: boolean; code?: string } };
 export type Reply = {
   reply: string;
   kind: 'message' | 'question' | 'suggestions' | 'preview' | 'approval_required' | 'order' | 'error';
   trace?: Trace[];
+  reason?: string;
   suggestions?: Dish[];
   preview?: Preview;
   cart?: Cart;
@@ -74,7 +89,28 @@ export type Reply = {
 };
 export type Turn = { id: string; text: string; reviewId?: string; result?: Reply; error?: string };
 export type Snapshot = { cart: Cart | null; orders: Order[]; event_id: number };
-export type Pane = 'cart' | 'orders' | 'profile' | 'account';
+export type GroupRestaurant = { id: string; name: string; cuisine: string };
+export type GroupDish = { dish_id: string; name: string; price: number; veg_type: 'veg' | 'egg' | 'nonveg'; allergens: string[] | null; jain_friendly: boolean };
+export type GroupLine = { dish_id: string; quantity: number; name: string; price: number };
+export type GroupSummary = {
+  id: string;
+  name: string;
+  restaurant: { id: string; name: string; cuisine: string; city: string; is_open: boolean } | null;
+  budget: number | null;
+  status: 'open' | 'closed' | 'placed' | 'expired';
+  version: number;
+  expires_at: string;
+  is_host: boolean;
+};
+export type GroupDetail = GroupSummary & {
+  invite?: string;
+  staged: boolean;
+  total: number;
+  remaining: number | null;
+  checks: { individual_dietary: boolean; same_restaurant: boolean; restaurant_open: boolean; within_budget: boolean };
+  members: Array<{ slot: number; is_self: boolean; diet_badge?: string; items: GroupLine[] }>;
+};
+export type Pane = 'cart' | 'orders' | 'profile' | 'account' | 'mcp' | 'groups';
 
 export const rupees = (value: number) => '₹' + value.toLocaleString('en-IN');
 export const dietName = (diet: Profile['diet']) => diets.find(([value]) => value === diet)?.[1] ?? 'Any diet';

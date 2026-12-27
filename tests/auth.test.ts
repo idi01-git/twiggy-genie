@@ -35,5 +35,12 @@ test('signup, profile persistence, logout and login with isolated cookie session
   assert.ok((await call('token', next, {token}, 'DELETE')).ok);
   assert.equal((await request('/api/profile', token)).status, 401);
   assert.equal((await request('/mcp', token, {})).status, 401);
+  const second = await (await call('token', next, {label: 'Inspector test'})).json();
+  const list = await (await call('tokens', next)).json();
+  assert.equal(list.tokens.length, 1);
+  assert.equal(list.tokens[0].label, 'Inspector test');
+  assert.equal(list.tokens[0].token, undefined);
+  assert.ok((await call('tokens/' + list.tokens[0].id, next, {}, 'DELETE')).ok);
+  assert.equal((await request('/api/profile', second.token)).status, 401);
   assert.ok((await call('auth/logout', next, {})).ok);
 });

@@ -13,7 +13,7 @@ const passwordOptions = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const dummySalt = randomBytes(16);
 const dummyHash = randomBytes(64);
 
-const centres = {
+export const centres = {
   Bengaluru: [12.96801, 77.58710],
   Chennai: [13.06893, 80.27467],
   Delhi: [28.62248, 77.21457],
@@ -104,12 +104,19 @@ export function initAuth(db: DatabaseSync) {
     );
     CREATE TABLE IF NOT EXISTS auth_credentials (
       digest TEXT PRIMARY KEY,
+      id TEXT,
+      label TEXT,
+      created_at INTEGER,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       kind TEXT NOT NULL CHECK (kind IN ('session', 'api')),
       expires_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS auth_credentials_expiry ON auth_credentials(expires_at);
   `);
+  const cols = database.prepare('PRAGMA table_info(auth_credentials)').all() as Array<{ name: string }>;
+  if (!cols.some(col => col.name === 'id')) database.exec('ALTER TABLE auth_credentials ADD COLUMN id TEXT');
+  if (!cols.some(col => col.name === 'label')) database.exec('ALTER TABLE auth_credentials ADD COLUMN label TEXT');
+  if (!cols.some(col => col.name === 'created_at')) database.exec('ALTER TABLE auth_credentials ADD COLUMN created_at INTEGER');
 }
 
 function profileFrom(input: ProfileInput, previous?: Profile): Profile {
@@ -161,19 +168,20 @@ function digest(secret: string) {
   return createHash('sha256').update(secret).digest('hex');
 }
 
-function createCredential(userId: string, kind: 'api' | 'session', ttlSeconds: number) {
+function createCredential(userId: string, kind: 'api' | 'session', ttlSeconds: number, label?: string) {
   if (!Number.isFinite(ttlSeconds) || ttlSeconds < 0 || ttlSeconds > sessionLifetimeSeconds) throw new RangeError('Invalid credential lifetime');
   const prefix = kind === 'session' ? 'tws_' : 'twg_';
   const secret = prefix + randomBytes(32).toString('base64url');
   const now = Date.now();
+  const id = randomUUID().slice(0, 12);
   database.prepare('DELETE FROM auth_credentials WHERE expires_at <= ?').run(now);
-  database.prepare('INSERT INTO auth_credentials (digest, user_id, kind, expires_at) VALUES (?, ?, ?, ?)')
-    .run(digest(secret), userId, kind, Math.floor(now + ttlSeconds * 1000));
+  database.prepare('INSERT INTO auth_credentials (digest, id, label, created_at, user_id, kind, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(digest(secret), id, label?.trim().slice(0, 48) || (kind === 'api' ? 'MCP client token' : null), now, userId, kind, Math.floor(now + ttlSeconds * 1000));
   return secret;
 }
 
-export function issueToken(userId: string, ttlSeconds = bearerLifetimeSeconds) {
-  return createCredential(userId, 'api', ttlSeconds);
+export function issueToken(userId: string, ttlSeconds = bearerLifetimeSeconds, label?: string) {
+  return createCredential(userId, 'api', ttlSeconds, label);
 }
 
 export function revokeToken(token: string) {
@@ -332,7 +340,33 @@ export function registerAuth(app: Express) {
 
   app.post('/api/token', (req, res) => {
     const id = sessionUser(req);
-    return id ? res.json({ token: issueToken(id) }) : unauthorized(res);
+    const label = typeof req.body?.label === 'string' ? req.body.label : undefined;
+    return id ? res.json({ token: issueToken(id, bearerLifetimeSeconds, label) }) : unauthorized(res);
+  });
+
+  app.get('/api/tokens', (req, res) => {
+    const id = sessionUser(req);
+    if (!id) return unauthorized(res);
+    const rows = database.prepare(
+      "SELECT id, label, created_at, expires_at FROM auth_credentials WHERE user_id = ? AND kind = 'api' AND expires_at > ? ORDER BY created_at DESC LIMIT 30",
+    ).all(id, Date.now()) as Array<{ id: string | null; label: string | null; created_at: number | null; expires_at: number }>;
+    return res.json({
+      tokens: rows.map(row => ({
+        id: row.id ?? 'legacy',
+        label: row.label ?? 'MCP client token',
+        created_at: row.created_at ? new Date(row.created_at).toISOString() : null,
+        expires_at: new Date(row.expires_at).toISOString(),
+      })),
+    });
+  });
+
+  app.delete('/api/tokens/:tokenId', (req, res) => {
+    const id = sessionUser(req);
+    if (!id) return unauthorized(res);
+    const tokenId = req.params.tokenId;
+    if (!tokenId || tokenId.length > 32) return problem(res, 400, 'INVALID_INPUT', 'Invalid token ID.');
+    database.prepare("DELETE FROM auth_credentials WHERE user_id = ? AND kind = 'api' AND id = ?").run(id, tokenId);
+    return res.json({ ok: true });
   });
 
   app.delete('/api/token', (req, res) => {

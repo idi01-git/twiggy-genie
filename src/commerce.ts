@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
+import { initGroups, validateGroupCheckout } from './groups.js';
 
 type Input = Record<string, any>;
 type Failure = { ok: false; code: string; message: string } & Record<string, unknown>;
@@ -52,6 +53,7 @@ type Constraints = {
 type Line = { dish_id: string; quantity: number };
 type CartState = { version: number; lines: Line[]; constraints: Constraints; warnings: string[] };
 type CartRow = { version: number; lines: string; constraints: string; warnings: string };
+type GroupCheckout = { group_id: string; group_version: number; lines: string };
 type Cart = ReturnType<typeof cartProjection>;
 type Quote = { cart: Cart; address_summary: string; profile_revision: number; lat: number; lng: number };
 type Confirmation = {
@@ -183,7 +185,15 @@ export function initCommerce(database: DatabaseSync, clock: () => number = Date.
     CREATE INDEX IF NOT EXISTS commerce_events_owner ON commerce_events(user_id, id);
     CREATE UNIQUE INDEX IF NOT EXISTS commerce_order_event_once ON commerce_events(entity_id, type)
       WHERE type IN ('PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED','CANCELLED');
+    CREATE TABLE IF NOT EXISTS memory_reset (user_id TEXT PRIMARY KEY, cutoff INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS saved_favourites (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      dish_id TEXT NOT NULL REFERENCES dishes(id),
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, dish_id)
+    );
   `);
+  initGroups(db);
   transaction(seedCatalogue);
   tick();
 }
@@ -243,9 +253,15 @@ function canonicalCity(value: string) {
 export function normalizeAllergens(values: unknown): string[] {
   if (!Array.isArray(values)) return [];
   const aliases: Record<string, string> = {
-    peanuts: 'peanut', groundnut: 'peanut', groundnuts: 'peanut', moongfali: 'peanut', mungfali: 'peanut',
-    'tree nut': 'tree_nut', 'tree nuts': 'tree_nut', milk: 'dairy', eggs: 'egg', soya: 'soy',
-    prawn: 'shellfish', prawns: 'shellfish', shrimp: 'shellfish', shrimps: 'shellfish', crab: 'shellfish',
+    peanuts: 'peanut', groundnut: 'peanut', groundnuts: 'peanut', moongfali: 'peanut', mungfali: 'peanut', shengdana: 'peanut',
+    'tree nut': 'tree_nut', 'tree nuts': 'tree_nut', almond: 'tree_nut', almonds: 'tree_nut', cashew: 'tree_nut', cashews: 'tree_nut',
+    walnut: 'tree_nut', walnuts: 'tree_nut', pistachio: 'tree_nut', pistachios: 'tree_nut', badam: 'tree_nut', kaju: 'tree_nut',
+    milk: 'dairy', lactose: 'dairy', ghee: 'dairy', doodh: 'dairy',
+    eggs: 'egg', anda: 'egg', ande: 'egg',
+    soya: 'soy', soybean: 'soy', soybeans: 'soy',
+    wheat: 'gluten', gehu: 'gluten',
+    prawn: 'shellfish', prawns: 'shellfish', shrimp: 'shellfish', shrimps: 'shellfish', crab: 'shellfish', crabs: 'shellfish',
+    lobster: 'shellfish', lobsters: 'shellfish', jhinga: 'shellfish',
   };
   return [...new Set(values.filter((value): value is string => typeof value === 'string')
     .flatMap((value) => {
@@ -421,8 +437,26 @@ function search(profile: Profile, input: Input, menu: boolean) {
     group.dishes.push(dish);
     grouped.set(restaurant.id, group);
   }
+  let conflict_hint: string | undefined;
+  if (!candidates.length && /^d\d{4}$/.test(query)) {
+    const exactDish = getDish(query.toUpperCase());
+    const exactRest = exactDish ? getRestaurant(exactDish.restaurant_id) : undefined;
+    if (exactDish && exactRest) {
+      const exactTravel = exactRest.city === profile.city ? travelMinutes(profile, exactRest) : 0;
+      const reason = eligibility(profile, exactDish, exactRest, constraints, exactTravel);
+      if (reason?.code === 'DIET_CONFLICT') conflict_hint = `DIET_CONFLICT:${exactDish.veg_type}`;
+      else if (reason?.code === 'ALLERGEN_CONFLICT') conflict_hint = `ALLERGEN_CONFLICT:${String(reason.allergen ?? '')}`;
+      else if (reason?.code === 'CLOSED') conflict_hint = 'CLOSED';
+      else if (reason?.code === 'WRONG_CITY') conflict_hint = `WRONG_CITY:${exactRest.city}`;
+      else if (reason?.code === 'ETA_EXCEEDED') conflict_hint = `ETA_EXCEEDED:${exactDish.prep_minutes + exactTravel - (constraints.max_eta_minutes ?? 0)}:${exactDish.prep_minutes + exactTravel}`;
+      else if (exactDish.price * quantity > maximum && Number.isFinite(maximum)) {
+        conflict_hint = `BUDGET_EXCEEDED:${exactDish.price * quantity - maximum}:${exactDish.price * quantity}`;
+      }
+    }
+  }
   return { ok: true, restaurants: [...grouped.values()], match_count: candidates.length, next_cursor,
-    reason: candidates.length ? undefined : 'NO_ELIGIBLE_DISHES' };
+    reason: candidates.length ? undefined : 'NO_ELIGIBLE_DISHES',
+    ...(conflict_hint ? { conflict_hint } : {}) };
 }
 
 function loadCart(userId: string): CartState {
@@ -436,6 +470,67 @@ function saveCart(userId: string, cart: CartState) {
        ON CONFLICT(user_id) DO UPDATE SET version=excluded.version, lines=excluded.lines,
        constraints=excluded.constraints, warnings=excluded.warnings`,
   userId, cart.version, JSON.stringify(cart.lines), JSON.stringify(cart.constraints), JSON.stringify(cart.warnings));
+}
+
+function stagedGroup(userId: string) {
+  return one<GroupCheckout>('SELECT group_id, group_version, lines FROM group_checkouts WHERE user_id = ?', userId);
+}
+
+function activeCart(userId: string) {
+  const personal = loadCart(userId);
+  const group = stagedGroup(userId);
+  return group ? { ...personal, lines: JSON.parse(group.lines) as Line[], constraints: {}, warnings: [] } : personal;
+}
+
+// Called inside the group mutation's transaction. Only the personal cart's version advances.
+export function unstageGroup(groupId: string) {
+  const row = one<{ user_id: string }>('SELECT user_id FROM group_checkouts WHERE group_id = ?', groupId);
+  if (!row) return;
+  run('DELETE FROM group_checkouts WHERE group_id = ?', groupId);
+  const cart = loadCart(row.user_id);
+  saveCart(row.user_id, { ...cart, version: cart.version + 1 });
+  invalidateConfirmations(row.user_id, 'CART_CHANGED');
+  writeEvent(row.user_id, 'CART_UPDATED', 'cart', now(), cart.version + 1);
+}
+
+export function stageGroup(userId: string, groupId: string, groupVersion: number, lines: Line[]) {
+  const existing = stagedGroup(userId);
+  if (existing?.group_id === groupId && existing.group_version === groupVersion) return;
+  if (existing) unstageGroup(existing.group_id);
+  const cart = loadCart(userId);
+  saveCart(userId, { ...cart, version: cart.version + 1 });
+  run('INSERT INTO group_checkouts VALUES (?, ?, ?, ?)', userId, groupId, groupVersion, JSON.stringify(lines));
+  invalidateConfirmations(userId, 'CART_CHANGED');
+  writeEvent(userId, 'CART_UPDATED', 'cart', now(), cart.version + 1);
+}
+
+export function groupRestaurants(userId: string) {
+  const profile = getProfile(userId);
+  return profile ? all<Pick<Restaurant, 'id' | 'name' | 'cuisine'>>(
+    'SELECT id, name, cuisine FROM restaurants WHERE city = ? AND is_open = 1 ORDER BY name, id', profile.city) : [];
+}
+
+export function groupMenu(hostId: string, userId: string, restaurantId: string) {
+  const host = getProfile(hostId);
+  const participant = getProfile(userId);
+  const restaurant = getRestaurant(restaurantId);
+  if (!host || !participant || !restaurant) return [];
+  const travel = travelMinutes(host, restaurant);
+  const member = { ...participant, city: host.city };
+  const max = Math.min(budgetMaximum(host, {}), budgetMaximum(member, {}));
+  return all<Dish>('SELECT * FROM dishes WHERE restaurant_id = ? ORDER BY name, id', restaurantId)
+    .filter(dish => dish.price <= max && !eligibility(host, dish, restaurant, {}, travel) && !eligibility(member, dish, restaurant, {}, travel))
+    .map(dish => {
+      const { dish_id, name, price, veg_type, allergens, jain_friendly } = dishProjection(dish, restaurant, travel);
+      return { dish_id, name, price, veg_type, allergens, jain_friendly };
+    });
+}
+
+export function validateGroupLines(userId: string, lines: Line[], hostId: string = userId) {
+  const profile = getProfile(userId);
+  const host = getProfile(hostId);
+  if (!profile || !host) return fail('USER_NOT_FOUND', 'A member could not be found.');
+  return validateCart({ version: 0, lines, constraints: {}, warnings: [] }, { ...profile, city: host.city });
 }
 
 function cartProjection(cart: CartState, profile: Profile) {
@@ -515,6 +610,7 @@ function budgetAlternative(profile: Profile, cart: CartState, dishId: string) {
 
 function modifyCart(userId: string, profile: Profile, input: Input) {
   return transaction(() => {
+    if (stagedGroup(userId)) return fail('CART_CHANGED', 'Return to your personal cart or edit the group order from the Group order panel.');
     const cart = loadCart(userId);
     const dish_id = String(input.dish_id ?? '').toUpperCase();
     const mode = input.mode ?? 'add';
@@ -603,7 +699,15 @@ function newConfirmation(userId: string, quote: Quote, stage: number, expiration
 
 function previewOrder(userId: string, profile: Profile, input: Input) {
   return transaction(() => {
-    const cart = loadCart(userId);
+    const group = stagedGroup(userId);
+    if (group) {
+      const failure = validateGroupCheckout(db, group.group_id, group.group_version, now());
+      if (failure) {
+        unstageGroup(group.group_id);
+        return failure;
+      }
+    }
+    const cart = activeCart(userId);
     const version = input.cart_version ?? input.expected_cart_version;
     if (version !== undefined && version !== cart.version) return fail('CART_CHANGED', 'Your cart changed. Review its current contents before checkout.', { cart: cartProjection(cart, profile) });
     if (!cart.lines.length) return fail('EMPTY_CART', 'Add a dish before reviewing your order.');
@@ -646,7 +750,15 @@ function placeOrder(userId: string, profile: Profile, input: Input) {
       return order ? { ok: true, order: orderProjection(order), replayed: true } : fail('CONFIRMATION_USED', 'That approval was used. Review the current confirmation before continuing.');
     }
     if (confirmation.revoked) return fail(confirmation.revoked, 'Your checkout review is out of date. Review the current cart again.');
-    const cart = loadCart(userId);
+    const group = stagedGroup(userId);
+    if (group) {
+      const failure = validateGroupCheckout(db, group.group_id, group.group_version, at);
+      if (failure) {
+        unstageGroup(group.group_id);
+        return failure;
+      }
+    }
+    const cart = activeCart(userId);
     const original = JSON.parse(confirmation.quote) as Quote;
     if (original.cart.version !== cart.version || original.profile_revision !== (profile.revision ?? 0)) {
       return fail('CART_CHANGED', 'Your cart or delivery profile changed. Review the current cart again.');
@@ -665,6 +777,11 @@ function placeOrder(userId: string, profile: Profile, input: Input) {
          VALUES (?, ?, ?, ?, 'PLACED', ?, ?, ?)`, id, userId, digest, confirmation.quote, at, at, at + STAGE_SECONDS[1] * simulatorSecond);
     run('UPDATE commerce_confirmations SET consumed_at = ?, order_id = ? WHERE digest = ?', at, id, digest);
     writeEvent(userId, 'PLACED', id, at, null, { status: 'PLACED' });
+    if (group) {
+      run("UPDATE group_orders SET state = 'placed', version = version + 1 WHERE id = ?", group.group_id);
+      unstageGroup(group.group_id);
+      return { ok: true, order: orderProjection(getOrder(userId, id)!) };
+    }
     saveCart(userId, { version: cart.version + 1, lines: [], constraints: {}, warnings: [] });
     invalidateConfirmations(userId, 'CART_CHANGED');
     writeEvent(userId, 'CART_UPDATED', 'cart', at, cart.version + 1);
@@ -690,8 +807,13 @@ function advance(order: OrderRow, at: number) {
 
 export function tick() {
   const at = now();
-  if (!one('SELECT id FROM commerce_orders WHERE next_at <= ? LIMIT 1', at)) return;
+  const expired = all<{ group_id: string }>(`SELECT group_id FROM group_checkouts
+    JOIN group_orders ON group_orders.id = group_checkouts.group_id WHERE expires_at <= ?`, at);
+  if (!expired.length && !one('SELECT id FROM commerce_orders WHERE next_at <= ? LIMIT 1', at)) return;
   transaction(() => {
+    for (const group of expired) {
+      if (one('SELECT id FROM group_orders WHERE id = ? AND expires_at <= ?', group.group_id, at)) unstageGroup(group.group_id);
+    }
     for (const order of all<OrderRow>('SELECT * FROM commerce_orders WHERE next_at <= ? ORDER BY next_at, id', at)) advance(order, at);
   });
 }
@@ -718,6 +840,12 @@ export function profileChanged(userId: string, inTransaction = false) {
   const revalidate = () => {
     const profile = getProfile(userId);
     if (!profile) return;
+    const groups = all<{ group_id: string }>(`SELECT group_id FROM group_members
+      JOIN group_orders ON group_orders.id = group_members.group_id WHERE user_id = ? AND state = 'open'`, userId);
+    for (const { group_id } of groups) {
+      run('UPDATE group_orders SET version = version + 1 WHERE id = ?', group_id);
+      unstageGroup(group_id);
+    }
     const cart = loadCart(userId);
     const proposed: CartState = { version: cart.version + 1, lines: [], constraints: cart.constraints, warnings: [] };
     for (const line of cart.lines) {
@@ -746,13 +874,15 @@ export function listEvents(userId: string, after = 0) {
 
 export function commerceSnapshot(userId: string) {
   const profile = getProfile(userId);
-  return { cart: profile ? cartProjection(loadCart(userId), profile) : null, orders: listOrders(userId),
+  const orders = listOrders(userId);
+  return { cart: profile ? cartProjection(activeCart(userId), profile) : null, orders,
     event_id: one<{ id: number }>('SELECT id FROM commerce_events WHERE user_id = ? ORDER BY id DESC LIMIT 1', userId)?.id ?? 0 };
 }
 
 function usualOrder(userId: string, profile: Profile) {
   const candidateOrders = all<OrderRow>(`SELECT * FROM commerce_orders WHERE user_id = ? AND status = 'DELIVERED'
-     ORDER BY placed_at DESC, rowid DESC LIMIT 20`, userId);
+     AND placed_at > COALESCE((SELECT cutoff FROM memory_reset WHERE user_id = ?), 0)
+     ORDER BY placed_at DESC, rowid DESC LIMIT 20`, userId, userId);
   const repeated = new Map<string, { count: number; cart: Cart }>();
   for (const order of candidateOrders) {
     const quote = JSON.parse(order.quote) as Quote;
@@ -769,6 +899,68 @@ function usualOrder(userId: string, profile: Profile) {
     currency: usual.cart.currency, eta_minutes: usual.cart.eta_minutes, past_orders: usual.count } : null;
 }
 
+export function listFavourites(userId: string) {
+  const profile = getProfile(userId);
+  if (!profile) return [];
+  const rows = all<{ dish_id: string }>('SELECT dish_id FROM saved_favourites WHERE user_id = ? ORDER BY created_at DESC LIMIT 10', userId);
+  return rows.flatMap(({ dish_id }) => {
+    const dish = getDish(dish_id);
+    const restaurant = dish ? getRestaurant(dish.restaurant_id) : undefined;
+    if (!dish || !restaurant) return [];
+    const travel = restaurant.city === profile.city ? travelMinutes(profile, restaurant) : 0;
+    const eligible = !eligibility(profile, dish, restaurant, {}, travel);
+    return [{ ...dishProjection(dish, restaurant, travel), eligible }];
+  });
+}
+
+export function setFavourite(userId: string, dishId: string, save: boolean) {
+  const id = dishId.toUpperCase();
+  if (!getDish(id)) return fail('DISH_NOT_FOUND', 'That dish was not found.');
+  if (save) {
+    run('INSERT OR REPLACE INTO saved_favourites(user_id, dish_id, created_at) VALUES(?, ?, ?)', userId, id, now());
+  } else {
+    run('DELETE FROM saved_favourites WHERE user_id = ? AND dish_id = ?', userId, id);
+  }
+  return { ok: true, favourites: listFavourites(userId) };
+}
+
+export function preferenceInsights(userId: string) {
+  const delivered = all<OrderRow>(`SELECT * FROM commerce_orders WHERE user_id = ? AND status = 'DELIVERED'
+     AND placed_at > COALESCE((SELECT cutoff FROM memory_reset WHERE user_id = ?), 0)
+     ORDER BY placed_at DESC, rowid DESC LIMIT 20`, userId, userId);
+  if (!delivered.length) return { orders_count: 0, favourite_restaurant: null, preferred_spice: null, typical_spend: null, top_dishes: [] as Array<{ dish_id: string; name: string; count: number }> };
+  const restCounts = new Map<string, { name: string; count: number }>();
+  const dishCounts = new Map<string, { dish_id: string; name: string; count: number }>();
+  let spiceSum = 0;
+  let spiceN = 0;
+  let totalSum = 0;
+  for (const order of delivered) {
+    const quote = JSON.parse(order.quote) as Quote;
+    totalSum += quote.cart.total;
+    const r = quote.cart.restaurant;
+    if (r) {
+      const prev = restCounts.get(r.id) ?? { name: r.name, count: 0 };
+      prev.count += 1;
+      restCounts.set(r.id, prev);
+    }
+    for (const item of quote.cart.items) {
+      const prev = dishCounts.get(item.dish_id) ?? { dish_id: item.dish_id, name: item.name, count: 0 };
+      prev.count += item.quantity;
+      dishCounts.set(item.dish_id, prev);
+      if (Number.isFinite(item.spice_level)) { spiceSum += item.spice_level; spiceN += 1; }
+    }
+  }
+  const favRest = [...restCounts.values()].sort((a, b) => b.count - a.count)[0]?.name ?? null;
+  const topDishes = [...dishCounts.values()].sort((a, b) => b.count - a.count).slice(0, 3);
+  return {
+    orders_count: delivered.length,
+    favourite_restaurant: favRest,
+    preferred_spice: spiceN ? Math.round((spiceSum / spiceN) * 10) / 10 : null,
+    typical_spend: Math.round(totalSum / delivered.length),
+    top_dishes: topDishes,
+  };
+}
+
 export function execute(userId: string, tool: string, input: Input = {}) {
   const profile = getProfile(userId);
   if (!profile) return fail('USER_NOT_FOUND', 'The account could not be found.');
@@ -782,7 +974,7 @@ export function execute(userId: string, tool: string, input: Input = {}) {
     case 'search_restaurants': return search(profile, input, false);
     case 'get_menu': return input.restaurant_id ? search(profile, input, true) : fail('RESTAURANT_NOT_FOUND', 'Choose a restaurant ID.');
     case 'add_to_cart': return modifyCart(userId, profile, input);
-    case 'view_cart': return { ok: true, cart: cartProjection(loadCart(userId), profile),
+    case 'view_cart': return { ok: true, cart: cartProjection(activeCart(userId), profile),
       ...(input.include_usual ? { usual: usualOrder(userId, profile) } : {}) };
     case 'preview_order': return previewOrder(userId, profile, input);
     case 'place_order': return placeOrder(userId, profile, input);

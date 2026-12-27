@@ -1,16 +1,16 @@
 import {
-  ArrowDownRight, ArrowRight, ArrowUpRight, BadgeCheck, ShoppingBasket as Basket, Check, ChevronDown, Clock3, Code2,
-  Copy, Flame, IceCreamBowl, Leaf, LogOut, MapPin, Minus, PackageCheck, Plus, Settings2, Sparkles,
+  ArrowDownRight, ArrowRight, ArrowUpRight, BadgeCheck, ShoppingBasket as Basket, Check, ChevronDown, Clock3, CloudSun, Code2,
+  Copy, Flame, IceCreamBowl, Leaf, LogOut, MapPin, Minus, PackageCheck, Plus, Settings2, ShieldCheck, Sparkles,
   Trash2, Truck, Utensils, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   allergenName, allergens, api, cities, dietName, diets, orderStages, portionCount, rupees,
-  type Account, type Cart, type Order, type OrderStatus, type Preview, type Profile, type Trace,
+  type Account, type Cart, type MealContext, type Order, type OrderStatus, type Preview, type Profile, type TokenMeta, type Trace,
 } from './api.js';
 
 export const promptIdeas = [
-  { icon: Flame, title: 'A little heat', description: 'Spicy paneer under ₹300', prompt: 'Show me spicy paneer under ₹300' },
+  { icon: Flame, title: 'Hinglish spicy veg', description: 'Under ₹300, no peanuts', prompt: '₹300 ke andar kuch teekha veg order kar do, moongfali nahi, 30 min mein' },
   { icon: Clock3, title: 'In a hurry', description: 'Dosa in 30 minutes', prompt: 'Show me dosa within 30 minutes' },
   { icon: IceCreamBowl, title: 'A sweet finish', description: 'Desserts under ₹300', prompt: 'Show me dessert under ₹300' },
 ];
@@ -91,6 +91,107 @@ export function CartPanel({ cart, busy, onSend }: { cart: Cart | null; busy: boo
         </div>
       )}
     </section>
+  );
+}
+
+export function ContextBanner({ context, disabled, onPrompt }: { context: MealContext | null; disabled: boolean; onPrompt: (text: string) => void }) {
+  if (!context) return null;
+  const prefs = context.preferences;
+  return (
+    <div className="context-banner" aria-label="Contextual meal suggestions">
+      <div className="context-info">
+        <CloudSun size={16} strokeWidth={1.7} />
+        <span><strong>{context.city}</strong> · {context.period}{context.weather ? ` · ${context.weather}` : ''}</span>
+      </div>
+      <div className="context-actions">
+        <button type="button" className="text-button" disabled={disabled} onClick={() => onPrompt(context.prompt)}>{context.prompt}</button>
+        {context.usual && <button type="button" className="text-button" disabled={disabled} onClick={() => onPrompt('My usual')}>My usual</button>}
+        {prefs && prefs.orders_count > 0 && prefs.favourite_restaurant && (
+          <span className="pref-chip" title="From delivered orders (never infers permanent diet/allergies)">
+            Top: {prefs.favourite_restaurant}{prefs.typical_spend ? ` · ~${rupees(prefs.typical_spend)}` : ''}{prefs.preferred_spice != null ? ` · Spice ${prefs.preferred_spice}` : ''}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function LiveRequirementsCard({ profile, trace }: { profile?: Profile; trace: Trace[] }) {
+  if (!profile) return null;
+  const search = trace.findLast(call => ['search_restaurants', 'get_menu', 'add_to_cart'].includes(call.name) && call.input);
+  const input = search?.input ?? {};
+  const extraAllergens = Array.isArray(input.exclude_allergens)
+    ? input.exclude_allergens.filter((item): item is string => typeof item === 'string')
+    : [];
+  const allAllergens = [...new Set([...profile.allergens, ...extraAllergens])];
+  const budget = typeof input.max_price === 'number' ? input.max_price : typeof input.budget === 'number' ? input.budget : profile.budget;
+  const eta = typeof input.max_eta_minutes === 'number' ? input.max_eta_minutes : null;
+  const spice = typeof input.min_spice === 'number' ? `Spice ≥ ${input.min_spice}/5` : typeof input.max_spice === 'number' ? `Spice ≤ ${input.max_spice}/5` : null;
+  return (
+    <section className="requirements-card" aria-label="Active requirements">
+      <h2><ShieldCheck size={15} /> Your requirements</h2>
+      <ul>
+        <li><Check size={12} /> {dietName((input.diet as Profile['diet']) ?? profile.diet)}</li>
+        {allAllergens.length > 0 && <li><Check size={12} /> No {allAllergens.map(allergenName).join(', ')}</li>}
+        {budget != null && <li><Check size={12} /> Cap {rupees(budget)}</li>}
+        {eta != null && <li><Check size={12} /> Within {eta} min</li>}
+        {spice && <li><Check size={12} /> {spice}</li>}
+      </ul>
+    </section>
+  );
+}
+
+const mcpToolCatalog = [
+  ['search_restaurants', 'Filter open restaurants & eligible dishes together'],
+  ['get_menu', 'Inspect one restaurant’s eligible menu'],
+  ['add_to_cart', 'Add, set, remove or atomically swap cart lines'],
+  ['view_cart', 'Read owned cart, version & optional usual order'],
+  ['preview_order', 'Issue expiring 5-min quote bound to cart version'],
+  ['place_order', 'Consume confirmation ID (2-stage above ₹2,000)'],
+  ['track_order', 'Status, timeline & cancellation eligibility'],
+  ['cancel_order', 'Cancel during PLACED or ACCEPTED only'],
+] as const;
+
+export function McpExplorer({ traces }: { traces: Trace[] }) {
+  const [copied, setCopied] = useState(false);
+  const endpoint = `${window.location.origin}/mcp`;
+  const curl = `curl -sS ${window.location.origin}/api/eval/token -H 'Content-Type: application/json' -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'`;
+  return (
+    <div className="mcp-explorer">
+      <p className="muted-line">Streamable HTTP MCP server at <code>{endpoint}</code> with Bearer authentication and Zod-validated schemas. Restaurant descriptions are stripped at ingest to block prompt injection.</p>
+      <div className="token-field">
+        <input readOnly value={curl} aria-label="Sample eval token command" onFocus={event => event.target.select()} />
+        <button type="button" className="icon-button" aria-label={copied ? 'Copied' : 'Copy curl command'} onClick={async () => {
+          try { await navigator.clipboard.writeText(curl); setCopied(true); } catch { /* manual select */ }
+        }}>{copied ? <Check size={16} /> : <Copy size={16} />}</button>
+      </div>
+      <div className="mcp-catalog">
+        <strong>8 Registered MCP tools</strong>
+        <ul>
+          {mcpToolCatalog.map(([name, desc]) => (
+            <li key={name}><code>{name}</code><span>{desc}</span></li>
+          ))}
+        </ul>
+      </div>
+      {traces.length > 0 && (
+        <div className="mcp-live-trace">
+          <strong>Session tool trace ({traces.length} calls, redacted)</strong>
+          <ul>
+            {traces.slice(-12).reverse().map((step, index) => (
+              <li key={index}>
+                <details>
+                  <summary>
+                    <code>{step.name}</code>
+                    <span>{step.result?.ok === false ? step.result.code ?? 'Blocked' : 'OK'} · {Math.round(step.ms)} ms</span>
+                  </summary>
+                  <pre>{JSON.stringify({ input: step.input ?? {}, result: step.result ?? {} }, null, 2)}</pre>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -222,12 +323,13 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   );
 }
 
-export function ProfileForm({ profile, onSave }: { profile: Profile; onSave: (profile: Profile) => Promise<void> }) {
+export function ProfileForm({ profile, onSave, onForgetMemory }: { profile: Profile; onSave: (profile: Profile) => Promise<void>; onForgetMemory?: () => Promise<void> }) {
   const [value, setValue] = useState(() => ({
     ...profile,
     address: profile.address === profile.city + ' city centre' || profile.address === profile.city + ' delivery pin' ? '' : profile.address,
   }));
   const [saving, setSaving] = useState(false);
+  const [memoryMsg, setMemoryMsg] = useState('');
   const [error, setError] = useState('');
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -272,6 +374,15 @@ export function ProfileForm({ profile, onSave }: { profile: Profile; onSave: (pr
       </fieldset>
       {error && <p className="form-error" role="alert">{error}</p>}
       <button className="primary-button full" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save preferences'} <Check size={17} /></button>
+      {onForgetMemory && (
+        <div className="memory-reset">
+          <button type="button" className="secondary-button full" onClick={async () => {
+            try { await onForgetMemory(); setMemoryMsg('Past order suggestions cleared. Saved profile rules remain active.'); }
+            catch (err) { setError(err instanceof Error ? err.message : 'Couldn’t clear order memory.'); }
+          }}><Trash2 size={15} /> Forget order history suggestions</button>
+          {memoryMsg && <p className="muted-line">{memoryMsg}</p>}
+        </div>
+      )}
     </form>
   );
 }
@@ -328,14 +439,25 @@ export function AccountForm({
 
 function McpToken() {
   const [token, setToken] = useState('');
+  const [tokens, setTokens] = useState<TokenMeta[]>([]);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  async function refreshTokens() {
+    try {
+      const res = await api<{ tokens: TokenMeta[] }>('tokens');
+      setTokens(res.tokens);
+    } catch { /* ignore when signed out */ }
+  }
+
+  useEffect(() => { void refreshTokens(); }, []);
+
   return (
     <details className="mcp-token">
       <summary><Code2 size={16} /> Connect an MCP client <ChevronDown size={16} /></summary>
       <p>Connect to <code>{window.location.origin}/mcp</code> over Streamable HTTP. Set the Authorization header to <code>Bearer</code> followed by your token.</p>
-      {token ? (
+      {token && (
         <div className="token-field">
           <input aria-label="MCP bearer token" value={token} readOnly onFocus={event => event.target.select()} />
           <button type="button" className="icon-button" aria-label={copied ? 'Copied' : 'Copy MCP token'} onClick={async () => {
@@ -343,13 +465,29 @@ function McpToken() {
             catch { setError('Select and copy the token from the field.'); }
           }}>{copied ? <Check size={17} /> : <Copy size={17} />}</button>
         </div>
-      ) : <button className="secondary-button" type="button" disabled={pending} onClick={async () => {
+      )}
+      <button className="secondary-button" type="button" disabled={pending} onClick={async () => {
         setPending(true);
         setError('');
-        try { setToken((await api<{ token: string }>('token', 'POST', {})).token); }
-        catch (err) { setError(err instanceof Error ? err.message : 'Couldn’t create a token.'); }
+        try {
+          setToken((await api<{ token: string }>('token', 'POST', { label: 'Browser MCP client' })).token);
+          await refreshTokens();
+        } catch (err) { setError(err instanceof Error ? err.message : 'Couldn’t create a token.'); }
         finally { setPending(false); }
-      }}>{pending ? 'Creating…' : 'Generate access token'}</button>}
+      }}>{pending ? 'Creating…' : 'Generate access token'}</button>
+      {tokens.length > 0 && (
+        <ul className="token-list" aria-label="Active MCP tokens">
+          {tokens.map(meta => (
+            <li key={meta.id}>
+              <span><strong>{meta.label}</strong><small>Expires {new Date(meta.expires_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}</small></span>
+              <button type="button" className="text-button" disabled={meta.id === 'legacy'} onClick={async () => {
+                await api(`tokens/${meta.id}`, 'DELETE', {});
+                await refreshTokens();
+              }}>Revoke</button>
+            </li>
+          ))}
+        </ul>
+      )}
       {error && <p className="form-error" role="alert">{error}</p>}
     </details>
   );

@@ -10,6 +10,7 @@
     "test": "tsx tools/local.ts test",
     "test:mcp": "tsx tools/local.ts mcp",
     "eval": "tsx tools/local.ts eval",
+    "eval:extended": "tsx tools/local.ts eval-extended",
     "web": "vite build"
   },
   "dependencies": {

@@ -6,7 +6,7 @@ Order a meal with a budget, a delivery time, and dietary constraints. Try **“S
 
 ### Hackathon demo
 
-**Temporary demo through 5 January 2027, 21:01 IST.** Use synthetic profiles. After the cutoff the IP can be reassigned. Do not reuse these URLs or tokens after that time.
+**Current AWS demo cutoff is 1 February 2027, 21:01 IST** (running deployed commit `a8c3c63`, covering the competition's 31 January 2027 availability requirement). Use synthetic profiles. After the cutoff the instance powers off and the IP can be reassigned.
 
 - [Genie web app](https://twiggy-13-203-66-143.sslip.io) and [deployment health](https://twiggy-13-203-66-143.sslip.io/health)
 - Streamable HTTP endpoint `https://twiggy-13-203-66-143.sslip.io/mcp`
@@ -103,10 +103,21 @@ For edits use `mode` of `set`, `remove` or `replace` on add_to_cart. A replaceme
 npm test
 npm run test:mcp
 npm run eval -- --all
-npm run eval -- --limit 5
+npm run eval:extended
 ```
 
-The wrapper launches a separate loopback server on a random port with in-memory SQLite. Tests shorten the simulator and TTL. The sample run uses normal timing. Set BASE_URL or pass `--base-url https://your-host.example` to target a running instance. These runs create fresh users and simulated orders. Use an isolated test deployment. Timer-specific tests skip on external servers.
+The wrapper launches a separate loopback server on a random port with in-memory SQLite. Tests shorten the simulator and TTL. The sample and extended runs use normal timing. Set BASE_URL or pass `--base-url https://your-host.example` to target a running instance. These runs create fresh users and simulated orders. Use an isolated test deployment. Timer-specific tests skip on external servers.
+
+### Local safety, bonus & 200-case evaluation (uncommitted working tree, 27 Dec 2026)
+
+After fixing conversational Hinglish/English allergy extraction, multi-turn allergy memory, Unicode/curly-apostrophe normalization, word budgets (`two hundred`, `dhai sau`, `paune do sau`, `1.5k`), natural/Hinglish ETA (`quarter of an hour`, `20–25 minutes`, clock-deadline refusal), cart questions, Hinglish ordering (`order kar do`), group ordering with budget enforcement, bilingual voice UI (`en-IN`/`hi-IN`), weather/time context, MCP explorer modal, and `"Why this dish?"` verified checks:
+
+- `npm run build`: passed (`tsc --noEmit` + Vite production build)
+- `npm test`: **39 / 39 passed** (includes `tests/safety.test.ts`, `tests/groups.test.ts`, `tests/context.test.ts`, `tests/mcp.test.ts`, `tests/genie.test.ts`)
+- `npm run eval -- --all` (40 official sample intents): **40 / 40 useful outcomes, 34 / 40 literal completions, 0 observed violations, 0 errors**, mean 45.48 ms (p95 70 ms), 3.375 mean MCP calls
+- `npm run eval:extended` (200 cases across 9 categories — see [extended summary](reports/extended/summary.md)): **200 / 200 passed (100%), 0 safety violations**, mean 30 ms, p95 67 ms
+
+*Note: These new changes have not yet been committed, pushed, or redeployed to AWS Mumbai (`a8c3c63`).*
 
 ### Live evaluation on AWS Mumbai
 

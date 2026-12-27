@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractIntent } from '../src/genie/model.js';
+import { checkRestrictionsWithModel, extractIntent } from '../src/genie/model.js';
 import { chat } from '../src/genie.js';
 
 test('a conversational miss retries the same search filters without a cart mutation', async t => {
@@ -55,4 +55,18 @@ test('Groq can propose a literal search only and fails closed on outage or unsaf
   assert.equal(mock.mock.callCount(),3);
   mock.mock.mockImplementation(async () => {throw Error('offline');});
   assert.equal((await query()).model.fallback,true);
+});
+
+test('semantic safety-net adds restrictions on novel idioms and fails closed on invalid output', async t => {
+  const original = process.env;
+  process.env = {...original, GENIE_API_KEY:'test-only', GENIE_MODEL:'openai/gpt-oss-20b',
+    GENIE_BASE_URL:'https://api.groq.com/openai/v1'};
+  t.after(() => { process.env = original; });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    choices:[{message:{content:JSON.stringify({exclude_allergens:['peanut'],unknown_restriction:false})}}],
+    usage:{prompt_tokens:50,completion_tokens:10},
+  }));
+  const check = await checkRestrictionsWithModel('peanuts make my throat tingle badly');
+  assert.deepEqual(check.exclude_allergens, ['peanut']);
+  assert.equal(check.unknown_restriction, false);
 });
