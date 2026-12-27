@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-export type VoiceLanguage = 'en-IN' | 'hi-IN';
+export type VoiceLanguage = 'auto' | 'en-IN' | 'hi-IN';
 type SpeechResultEvent = {
   resultIndex: number;
   results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
@@ -48,7 +48,7 @@ function micErrorMessage(error: unknown) {
 }
 
 export function useVoice() {
-  const [language, setLanguage] = useState<VoiceLanguage>('en-IN');
+  const [language, setLanguage] = useState<VoiceLanguage>('auto');
   const [listening, setListening] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [interim, setInterim] = useState('');
@@ -59,7 +59,9 @@ export function useVoice() {
   const recorder = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const autoStopTimer = useRef<number | null>(null);
-  const preferWhisper = useRef(false);
+  // Default to server-side Groq Whisper large-v3 for far better Hindi/Hinglish/Indian-English accuracy.
+  // Falls back to browser SpeechRecognition only if Whisper is unavailable on the server.
+  const preferBrowser = useRef(false);
   const discardRecording = useRef(false);
   const mounted = useRef(true);
   const utterance = useRef<SpeechSynthesisUtterance | null>(null);
@@ -129,7 +131,9 @@ export function useVoice() {
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
       if (!mounted.current) {
         stream.getTracks().forEach(track => track.stop());
         return;
@@ -137,7 +141,9 @@ export function useVoice() {
       streamRef.current = stream;
       const chunks: Blob[] = [];
       const mimeType = pickMimeType();
-      const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      const rec = mimeType
+        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64_000 })
+        : new MediaRecorder(stream);
       recorder.current = rec;
       rec.ondataavailable = event => { if (event.data.size > 0) chunks.push(event.data); };
       rec.onerror = () => {
@@ -169,7 +175,7 @@ export function useVoice() {
         setTranscribing(true);
         setNotice('');
         try {
-          const lang = language === 'hi-IN' ? 'hi' : 'en';
+          const lang = language === 'hi-IN' ? 'hi' : language === 'en-IN' ? 'en' : 'auto';
           const res = await fetch(`/api/voice/transcribe?lang=${lang}`, {
             method: 'POST',
             headers: { 'Content-Type': type },
@@ -180,6 +186,9 @@ export function useVoice() {
           if (res.ok && data.ok && typeof data.text === 'string') {
             setNotice('');
             onTranscript(data.text);
+          } else if (data.code === 'VOICE_UNAVAILABLE' && SpeechRecognition) {
+            preferBrowser.current = true;
+            setNotice('Server Whisper unavailable — click mic again to use browser voice.');
           } else {
             setNotice(data.message || 'Voice transcription is unavailable. Try typing your message.');
           }
@@ -197,7 +206,7 @@ export function useVoice() {
       setMode('whisper');
       setListening(true);
       setInterim('');
-      setNotice(reason ?? 'Recording with Whisper — speak now, then click the mic button to stop.');
+      setNotice(reason ?? 'Recording (Whisper v3) — speak clearly, then click mic to stop.');
     } catch (error) {
       releaseStream();
       setMode(null);
@@ -219,12 +228,16 @@ export function useVoice() {
     setNotice('');
     setInterim('');
     stopReading();
-    if (!SpeechRecognition || preferWhisper.current) {
+    if (!preferBrowser.current && window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof MediaRecorder !== 'undefined') {
+      void recordWithWhisper(onTranscript);
+      return;
+    }
+    if (!SpeechRecognition) {
       void recordWithWhisper(onTranscript);
       return;
     }
     const input = new SpeechRecognition();
-    input.lang = language;
+    input.lang = language === 'auto' ? 'en-IN' : language;
     input.continuous = false;
     input.interimResults = true;
     input.onresult = event => {
@@ -262,11 +275,11 @@ export function useVoice() {
         return;
       }
       if (code === 'network' || code === 'service-not-allowed') {
-        preferWhisper.current = true;
-        void recordWithWhisper(onTranscript, 'Browser speech service unavailable — switched to Whisper. Speak now, then click mic to stop.');
+        preferBrowser.current = false;
+        void recordWithWhisper(onTranscript, 'Browser speech service unavailable — switched to Whisper v3. Speak now, then click mic to stop.');
         return;
       }
-      void recordWithWhisper(onTranscript, 'Switched to Whisper recording — speak now, then click mic to stop.');
+      void recordWithWhisper(onTranscript, 'Switched to Whisper v3 recording — speak now, then click mic to stop.');
     };
     input.onend = () => {
       if (recognition.current !== input) return;
@@ -283,7 +296,7 @@ export function useVoice() {
       setListening(true);
     } catch {
       recognition.current = null;
-      preferWhisper.current = true;
+      preferBrowser.current = false;
       void recordWithWhisper(onTranscript);
     }
   }
@@ -299,7 +312,7 @@ export function useVoice() {
     stopDictating();
     setNotice('');
     const output = new SpeechSynthesisUtterance(text);
-    output.lang = /[\u0900-\u097f]/u.test(text) ? 'hi-IN' : language;
+    output.lang = /[\u0900-\u097f]/u.test(text) ? 'hi-IN' : language === 'auto' ? 'en-IN' : language;
     const voices = synthesis.getVoices();
     const matchingVoice = voices.find(voice => voice.lang === output.lang)
       ?? voices.find(voice => voice.lang.toLowerCase().startsWith(output.lang.slice(0, 2)));

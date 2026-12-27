@@ -339,8 +339,8 @@ function App() {
                       void send(draft);
                     }
                   }} />
-                <button type="button" className="lang-toggle" aria-label={`Voice language: ${voice.language === 'en-IN' ? 'English' : 'Hindi'}. Click to switch.`} onClick={() => voice.changeLanguage(voice.language === 'en-IN' ? 'hi-IN' : 'en-IN')}>
-                  {voice.language === 'en-IN' ? 'EN' : 'HI'}
+                <button type="button" className="lang-toggle" aria-label={`Voice language: ${voice.language === 'auto' ? 'Auto (Hinglish)' : voice.language === 'en-IN' ? 'English' : 'Hindi'}. Click to switch.`} onClick={() => voice.changeLanguage(voice.language === 'auto' ? 'en-IN' : voice.language === 'en-IN' ? 'hi-IN' : 'auto')}>
+                  {voice.language === 'auto' ? 'AUTO' : voice.language === 'en-IN' ? 'EN' : 'HI'}
                 </button>
                 <button className={'mic-button' + (voice.listening ? ' listening' : '') + (voice.transcribing ? ' transcribing' : '')} type="button" disabled={unavailable || voice.transcribing} onClick={() => voice.dictate(transcript => {
                   setDraft(previous => [previous, transcript].filter(Boolean).join(' ').slice(0, 1200));
@@ -354,10 +354,10 @@ function App() {
               <div className="compose-helper">
                 <span>
                   {voice.transcribing
-                    ? 'Transcribing audio with Whisper…'
+                    ? 'Transcribing with Whisper v3…'
                     : voice.listening
-                      ? (voice.interim ? `Hearing: “${voice.interim}”` : voice.mode === 'whisper' ? 'Recording with Whisper… click mic to stop' : 'Listening… speak now (edit before sending)')
-                      : 'English, Hinglish or Hindi voice'}
+                      ? (voice.interim ? `Hearing: “${voice.interim}”` : voice.mode === 'whisper' ? 'Recording (Whisper v3)… click mic to stop' : 'Listening… speak now (edit before sending)')
+                      : 'Voice: AUTO (Hinglish) · EN · HI (Whisper v3)'}
                 </span>
                 <span><ShieldCheck size={14} /> You confirm before Genie places an order</span>
               </div>

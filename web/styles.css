@@ -802,7 +802,7 @@ h1, h2, p { margin: 0; }
   .compose-spark { width: 16px; height: 16px; }
   .composer textarea { font-size: 15px; padding: 6px 2px; }
   .composer textarea::placeholder { font-size: 13px; }
-  .lang-toggle { min-width: 34px; height: 34px; padding: 0 5px; font-size: 10px; }
+  .lang-toggle { min-width: 42px; height: 34px; padding: 0 6px; font-size: 10px; }
   .mic-button, .send-button { width: 36px; height: 36px; border-radius: 8px; }
   .compose-helper { font-size: 10px; flex-direction: column; gap: 3px; }
   .site-footer { flex-direction: column; gap: 4px; margin-top: 18px; padding: 12px 0 18px; font-size: 11px; }

@@ -52,6 +52,8 @@ export function normalizeMessage(raw: string) {
     .replace(/\bbhejdo\b/g, 'bhej do')
     .replace(/\bdikhado\b/g, 'dikhao')
     .replace(/\bmangwado\b/g, 'mangwa do')
+    .replace(/\b([d])\s*[- ]?\s*(\d{4})\b/gi, '$1$2')
+    .replace(/\b([r])\s*[- ]?\s*(\d{3})\b/gi, '$1$2')
     .replace(/\u20B9\s+/g, '₹')
     .replace(/\s+/g, ' ').trim();
 }

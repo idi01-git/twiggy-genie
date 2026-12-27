@@ -214,9 +214,9 @@ export async function checkRestrictionsWithModel(
 export async function transcribeAudio(
   audio: Buffer,
   mimeType: string,
-  language: 'en' | 'hi',
+  language: 'auto' | 'en' | 'hi',
   userKey?: string,
-): Promise<{ ok: true; text: string } | { ok: false; code: string; message: string }> {
+): Promise<{ ok: true; text: string; model: string } | { ok: false; code: string; message: string }> {
   const key = process.env.GENIE_API_KEY ?? process.env.OPENAI_API_KEY;
   if (!key) return { ok: false, code: 'VOICE_UNAVAILABLE', message: 'Whisper transcription is not configured on this server.' };
   if (!audio.length || audio.length > 2 * 1024 * 1024) {
@@ -224,27 +224,36 @@ export async function transcribeAudio(
   }
   if (!allowCall(userKey)) return { ok: false, code: 'RATE_LIMITED', message: 'Too many requests. Please wait a minute or type your message.' };
   const baseUrl = (process.env.GENIE_BASE_URL ?? process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const whisperModel = process.env.GENIE_WHISPER_MODEL || 'whisper-large-v3';
   const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : mimeType.includes('wav') ? 'wav' : 'webm';
   const form = new FormData();
-  form.append('model', process.env.GENIE_WHISPER_MODEL || 'whisper-large-v3-turbo');
-  form.append('language', language);
+  form.append('model', whisperModel);
+  if (language !== 'auto') form.append('language', language);
+  form.append('temperature', '0');
+  form.append('response_format', 'verbose_json');
   form.append('prompt', language === 'hi'
-    ? 'Indian food order in Hindi or Hinglish: dosa, idli, vada, biryani, paneer, masala, teekha, moongfali, rupees, ke andar, 30 minute mein.'
-    : 'Indian food order in English or Hinglish: dosa, idli, vada, biryani, paneer, masala, spicy, teekha, peanut, moongfali, rupees, under 300, 30 minutes.');
+    ? 'भारतीय खाना ऑर्डर: मुझे 300 रुपये के अंदर कुछ तीखा वेज चाहिए, मूंगफली से एलर्जी है, मसाला डोसा, मेदु वड़ा, पनीर टिक्का, इडली सांभर, बिरयानी, 30 मिनट में।'
+    : language === 'en'
+      ? 'Indian food order in English: spicy vegetarian under 300 rupees within 30 minutes, no peanuts, Masala Dosa, Medu Vada, Paneer Tikka, Kadai Paneer, Idli Sambar, Biryani, Jain, D2114.'
+      : 'Indian food order in Hinglish or English: kuch teekha veg 300 ke andar, moongfali se allergy hai, Masala Dosa, Medu Vada, Paneer Tikka, Kadai Paneer, Idli Sambar, Biryani, Jain, D2114, 30 minute mein.');
   form.append('file', new Blob([new Uint8Array(audio)], { type: mimeType || 'audio/webm' }), `clip.${ext}`);
   try {
     const response = await fetch(`${baseUrl}/audio/transcriptions`, {
       method: 'POST',
       redirect: 'error',
       headers: { Authorization: `Bearer ${key}` },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(12000),
       body: form,
     });
     if (!response.ok) return { ok: false, code: 'TRANSCRIPTION_FAILED', message: 'Could not transcribe audio right now. Try typing your message.' };
     const data = await response.json();
+    const segments = Array.isArray(data?.segments) ? data.segments as Array<{ text?: string; no_speech_prob?: number }> : null;
+    if (segments?.length && segments.every(seg => typeof seg.no_speech_prob === 'number' && seg.no_speech_prob > 0.6)) {
+      return { ok: false, code: 'EMPTY_AUDIO', message: 'No clear speech detected. Speak closer to the mic and try again.' };
+    }
     const text = typeof data?.text === 'string' ? data.text.trim().slice(0, 1200) : '';
     if (!text) return { ok: false, code: 'EMPTY_AUDIO', message: 'No speech detected. Try again or type your message.' };
-    return { ok: true, text };
+    return { ok: true, text, model: whisperModel };
   } catch {
     return { ok: false, code: 'TRANSCRIPTION_FAILED', message: 'Transcription timed out. You can type your message.' };
   }

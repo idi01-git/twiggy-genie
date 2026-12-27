@@ -125,7 +125,7 @@ app.delete('/api/favourites/:dish_id',(req,res) => {
 });
 app.post('/api/voice/transcribe', express.raw({type:['audio/*','application/octet-stream'],limit:'2mb'}), async (req,res) => {
   const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-  const lang = req.query.lang === 'hi' ? 'hi' : 'en';
+  const lang = req.query.lang === 'hi' ? 'hi' : req.query.lang === 'en' ? 'en' : 'auto';
   const result = await transcribeAudio(body, String(req.get('content-type') || 'audio/webm'), lang, res.locals.user);
   res.status(result.ok ? 200 : result.code === 'RATE_LIMITED' ? 429 : 422).json(result);
 });
