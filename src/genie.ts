@@ -1,5 +1,5 @@
 import { approvalOverride, confirmed, declined, dishDietConflict, foodKey, inherentAllergen, parseIntent, type Constraints, type Intent } from './genie/intent.js';
-import { checkRestrictionsWithModel, extractIntent, localModel, type ModelInfo } from './genie/model.js';
+import { checkRestrictionsWithModel, extractIntent, localModel, routeIntentWithModel, type ModelInfo } from './genie/model.js';
 
 type Json = Record<string, any>;
 type Call = (name: string, input: Json) => Promise<any>;
@@ -457,6 +457,73 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     return reply('message', t('Checkout requires a current cart review and a separate confirmation. What would you like to do with your cart?', 'Checkout se pehle cart review aur alag confirmation chahiye. Cart mein kya karna hai?'), { reason: 'APPROVAL_REQUIRED' });
   }
 
+  // LLM-first intent routing (with multi-model Groq fallback chain).
+  // Deterministic regex runs alongside as union safety guard & offline fallback; LLM never gets cart/order authority.
+  const isPureDeterministic = confirmed(raw) || declined(raw) || approvalOverride(raw) ||
+    ['cart', 'preview', 'track', 'cancel', 'remove', 'keep_only', 'increment', 'split', 'offers'].includes(intentFromText.action) ||
+    Boolean(intentFromText.dishId && raw.split(/\s+/).length <= 3) ||
+    Boolean(intentFromText.negatedDiet);
+  let llmRouted = false;
+  let llmClarify: string | undefined;
+  let llmAction: string | undefined;
+  if (!isPureDeterministic) {
+    const { routed, model: routeModel } = await routeIntentWithModel(raw, {
+      city: profile.city,
+      diet: profile.diet,
+      profileBudget: profile.budget ?? null,
+    }, meta?.userKey);
+    if (routeModel) model = routeModel;
+    if (routed) {
+      llmRouted = true;
+      llmAction = routed.action;
+      if (routed.reply_lang === 'hinglish') memory.hinge = true;
+      if (!routed.in_domain && !intentFromText.dishId && !intentFromText.constraints.exclude_allergens?.length && !intentFromText.unknownRestriction) {
+        return question(t(
+          'I’m Genie, your food ordering assistant — I can help find dishes, check allergies or budgets, manage your cart, and track orders. What would you like to eat?',
+          'Main Genie hoon, aapka food ordering assistant — dishes dhoondhne, allergy/budget check karne, cart aur order tracking mein help kar sakta hoon. Aaj kya khana hai?',
+        ), { reason: 'OUT_OF_DOMAIN' });
+      }
+      // Safety union: LLM can ONLY add allergen exclusions, unknown restrictions, or stricter diet.
+      if (routed.exclude_allergens?.length) {
+        intentFromText.constraints.exclude_allergens = [...new Set([...(intentFromText.constraints.exclude_allergens ?? []), ...routed.exclude_allergens])];
+      }
+      if (routed.unknown_restriction) intentFromText.unknownRestriction = true;
+      const strictRank = { nonveg: 0, eggetarian: 1, veg: 2, jain: 3 } as const;
+      if (routed.diet && (!intentFromText.constraints.diet || strictRank[routed.diet] > strictRank[intentFromText.constraints.diet])) {
+        intentFromText.constraints.diet = routed.diet;
+      }
+      // Narrowing filter fill-in when regex missed them (never relaxes local explicit limits).
+      if (routed.budget != null && intentFromText.constraints.budget === undefined) {
+        intentFromText.constraints.budget = routed.budget;
+        intentFromText.constraints.strict_budget = Boolean(routed.strict_budget);
+      }
+      if (routed.max_eta_minutes != null && intentFromText.constraints.max_eta_minutes === undefined) {
+        intentFromText.constraints.max_eta_minutes = routed.max_eta_minutes;
+      }
+      if (routed.min_spice != null && intentFromText.constraints.min_spice === undefined) {
+        intentFromText.constraints.min_spice = routed.min_spice;
+      }
+      if (routed.max_spice != null && intentFromText.constraints.max_spice === undefined) {
+        intentFromText.constraints.max_spice = routed.max_spice;
+      }
+      if (routed.sort && !intentFromText.sort) intentFromText.sort = routed.sort;
+      if (routed.quantity != null && intentFromText.quantity === undefined) intentFromText.quantity = routed.quantity;
+      if (routed.less_spicy && !intentFromText.lessSpicy) intentFromText.lessSpicy = true;
+      // LLM dish extraction wins over noisy regex leftovers (e.g. "ye log" -> null).
+      if (!intentFromText.dishId && !intentFromText.unknownRestriction) {
+        if (routed.dish === null) delete intentFromText.dish;
+        else if (routed.dish) intentFromText.dish = routed.dish;
+      }
+      if (routed.action === 'browse' && !intentFromText.dishId && intentFromText.action === 'order') {
+        intentFromText.action = 'browse';
+      }
+      if (routed.action === 'clarify' && routed.clarify_question && !intentFromText.dishId &&
+          !intentFromText.unknownRestriction && !intentFromText.constraints.exclude_allergens?.length) {
+        llmClarify = routed.clarify_question;
+      }
+    }
+  }
+
   if (memory.pendingIntent) {
     rememberRestrictions(memory, memory.pendingIntent);
     delete memory.pendingIntent;
@@ -465,9 +532,8 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
   if (intentFromText.unknownRestriction) memory.unresolvedRestriction = true;
   else if (intentFromText.constraints.exclude_allergens?.length && /^(?:i meant|i mean|mera matlab)\b/i.test(raw)) delete memory.unresolvedRestriction;
 
-  // Semantic add-only allergy safety-net: catches ANY unseen English/Hinglish/regional aversion idiom
-  // whenever an allergen/ingredient word or adverse/avoidance signal appears without local regex already handling it.
-  const hasSafetySignal = !confirmed(raw) && !declined(raw) &&
+  // Semantic add-only allergy safety-net runs when LLM-first routing didn't already evaluate this turn.
+  const hasSafetySignal = !llmRouted && !confirmed(raw) && !declined(raw) &&
     !intentFromText.constraints.exclude_allergens?.length && !intentFromText.unknownRestriction &&
     /\b(?:peanuts?|ground[ -]?nuts?|moong[ -]?fali|mung[ -]?fali|sheng[ -]?dana|singdana|palli(?:lu)?|verusenaga|kadale|verkadalai|nilakadalai|nuts?|almonds?|cashews?|badam|kaju|walnuts?|pistachios?|dairy|milk|doodh|lactose|ghee|butter|cream|cheese|whey|casein|eggs?|anda|ande|shellfish|prawns?|shrimps?|crabs?|lobsters?|jhinga|soy(?:a|beans?)?|gluten|wheat|maida|atta|suji|sooji|rava|gehu|celiac|coeliac|disease|condition|hives|rash|swell|itch|sick|ill|stomach|gut|tummy|vomit|puke|nause|dizzy|bloat|diarrh|cramp|migraine|asthma|react|anaphyl|throat|tongue|lips|breathe|doctor|allergic|allergy|intoleran|bad for|agree|hurt|ruin|upset|kill|hospital|clinic|epipen|hate|safe|trouble|tabiyat|bimar|bardasht|sahan|odhadhu|othadhu|padadu|padadhu|agadu|agalla|chalt[aei]|away from|stay clear|disagree)\b/i.test(raw);
   if (hasSafetySignal) {
@@ -481,6 +547,9 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
       intentFromText.unknownRestriction = true;
       memory.unresolvedRestriction = true;
     }
+  }
+  if (llmClarify && llmAction === 'clarify' && !currentApproval && !intentFromText.constraints.budget && !intentFromText.constraints.min_spice) {
+    return question(llmClarify, { reason: 'CLARIFY' });
   }
 
   // Handle negated diet statements ("I am NOT vegetarian, order chicken tikka") without flipping them to veg!
@@ -943,7 +1012,7 @@ export async function chat(text: string, state: Json, profile: Json, call: Call,
     }
     // Before showing an unrelated dish, check if the EXACT requested dish fits with slightly more budget (up to +₹100) or ETA (up to +15 min).
     const effectiveCap = Math.min(profile.budget ?? Infinity, constraints.budget ?? Infinity);
-    const canTryBudget = (constraints.budget !== undefined && (profile.budget == null || constraints.budget < profile.budget)) && (intent.dish || intent.dishId);
+    const canTryBudget = (!cart || !cart.total) && (constraints.budget !== undefined && (profile.budget == null || constraints.budget < profile.budget)) && (intent.dish || intent.dishId);
     const canTryEta = constraints.max_eta_minutes !== undefined && (intent.dish || intent.dishId);
     if (!intentFromText.constraints.exclude_allergens?.length && (canTryBudget || canTryEta) && usedCalls < 6) {
       const relaxed: Constraints = { ...constraints };

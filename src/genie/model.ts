@@ -33,6 +33,37 @@ const restrictionCheckSchema = z.object({
   unknown_restriction: z.boolean(),
 }).strict();
 
+const routedIntentSchema = z.object({
+  in_domain: z.boolean(),
+  action: z.enum(['order', 'browse', 'cart', 'preview', 'set', 'remove', 'swap', 'constraints', 'track', 'cancel', 'clarify', 'offers', 'split']),
+  dish: z.string().min(1).max(60).nullable(),
+  cuisine: z.string().min(1).max(40).nullable().optional(),
+  restaurant: z.string().min(1).max(60).nullable().optional(),
+  diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']).nullable().optional(),
+  exclude_allergens: z.array(allowedAllergens).max(7).optional(),
+  unknown_restriction: z.boolean().optional(),
+  budget: z.number().int().min(1).max(100000).nullable().optional(),
+  strict_budget: z.boolean().optional(),
+  max_eta_minutes: z.number().int().min(1).max(1440).nullable().optional(),
+  min_spice: z.number().int().min(0).max(5).nullable().optional(),
+  max_spice: z.number().int().min(0).max(5).nullable().optional(),
+  sort: z.enum(['rating', 'price', 'eta']).nullable().optional(),
+  quantity: z.number().int().min(1).max(50).nullable().optional(),
+  less_spicy: z.boolean().optional(),
+  reply_lang: z.enum(['en', 'hinglish']).optional(),
+  clarify_question: z.string().max(180).nullable().optional(),
+}).strict();
+
+export type RoutedIntent = z.infer<typeof routedIntentSchema>;
+
+export interface RouteContext {
+  city?: string;
+  diet?: string;
+  profileBudget?: number | null;
+  cartTotal?: number;
+  cartRestaurant?: string | null;
+}
+
 const allowedDishKeywords = new Set([
   'dosa', 'masala dosa', 'idli', 'vada', 'medu vada', 'biryani', 'paneer', 'kadai paneer',
   'rice', 'lemon rice', 'noodles', 'paratha', 'dal', 'curry', 'soup', 'salad', 'khichdi',
@@ -40,22 +71,32 @@ const allowedDishKeywords = new Set([
 ]);
 const dietStrictness = { nonveg: 0, eggetarian: 1, veg: 2, jain: 3 } as const;
 
-// Single-process demo limits. Exhausting the allowance falls back cleanly to local deterministic handling.
+// Single-process demo limits across the multi-model fallback chain.
+// Exhausting the allowance falls back cleanly to local deterministic handling.
 let calls = 0;
 let windowStart = Date.now();
 let recent = 0;
 let minuteStart = Date.now();
 const perUser = new Map<string, { start: number; count: number }>();
+const modelCooldowns = new Map<string, number>();
+
+export function defaultModelChain() {
+  if (process.env.GENIE_MODEL_CHAIN?.trim()) {
+    return [...new Set(process.env.GENIE_MODEL_CHAIN.split(',').map(s => s.trim()).filter(Boolean))];
+  }
+  const primary = process.env.GENIE_MODEL?.trim() || 'openai/gpt-oss-20b';
+  return [...new Set([primary, 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b'])];
+}
 
 function allowCall(userKey?: string) {
   const now = Date.now();
   if (now - windowStart >= 86_400_000) { calls = 0; windowStart = now; }
   if (now - minuteStart >= 60_000) { recent = 0; minuteStart = now; perUser.clear(); }
-  if (calls >= 1000 || recent >= 30) return false;
+  if (calls >= 2000 || recent >= 60) return false;
   if (userKey) {
     const entry = perUser.get(userKey);
     if (entry && now - entry.start < 60_000) {
-      if (entry.count >= 15) return false;
+      if (entry.count >= 25) return false;
       entry.count += 1;
     } else {
       perUser.set(userKey, { start: now, count: 1 });
@@ -66,8 +107,112 @@ function allowCall(userKey?: string) {
   return true;
 }
 
+function wordCount(text: string) {
+  return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
 function safeForRemote(text: string) {
-  return text.length > 0 && text.length <= 400 && !/@|https?:\/\/|\d{6}|\b(?:gsk_|sk-|twg_)/i.test(text);
+  return text.length > 0 && text.length <= 500 && wordCount(text) <= 100
+    && !/@|https?:\/\/|\d{6}|\b(?:gsk_|sk-|twg_)/i.test(text);
+}
+
+function sanitizeClarify(value: string | null | undefined) {
+  if (!value) return undefined;
+  const cleaned = value.replace(/https?:\/\/\S+/gi, '').replace(/[<>*`#]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  if (!cleaned || /\b(?:order (?:is |has been )?placed|confirmed your order|charged|payment received|confirmation_id)\b/i.test(cleaned)) {
+    return undefined;
+  }
+  return cleaned;
+}
+
+export async function routeIntentWithModel(
+  text: string,
+  context: RouteContext,
+  userKey?: string,
+  chainOverride?: string[],
+): Promise<{ routed: RoutedIntent | null; model?: ModelInfo }> {
+  const key = process.env.GENIE_API_KEY ?? process.env.OPENAI_API_KEY;
+  if (!key || !safeForRemote(text) || !allowCall(userKey)) {
+    return { routed: null };
+  }
+  const baseUrl = (process.env.GENIE_BASE_URL ?? process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const chain = chainOverride ?? defaultModelChain();
+  const now = Date.now();
+  const sys = [
+    'You are the intent parser for Twiggy Genie, an Indian food ordering app. Return STRICT JSON only matching:',
+    '{"in_domain":bool,"action":"order|browse|cart|preview|set|remove|swap|constraints|track|cancel|clarify|offers|split","dish":string|null,"cuisine":string|null,"restaurant":string|null,"diet":"veg|jain|eggetarian|nonveg"|null,"exclude_allergens":[subset of peanut,tree_nut,dairy,egg,gluten,soy,shellfish],"unknown_restriction":bool,"budget":int|null,"strict_budget":bool,"max_eta_minutes":int|null,"min_spice":0..5|null,"max_spice":0..5|null,"sort":"rating|price|eta"|null,"quantity":1..50|null,"less_spicy":bool,"reply_lang":"en|hinglish","clarify_question":string|null}',
+    'Rules:',
+    '1. in_domain=false ONLY for non-food topics (coding, trivia, politics, jokes, math, recipes, general chat). Everything about ordering, dishes, cravings, restaurants, prices, offers, diets, allergies, carts, group orders, or deliveries is in_domain=true.',
+    '2. IGNORE conversational fillers/noise ("ye log", "ye lo", "bhai sun na", "ek kaam kar", "yaar", "please", "kuchh", "achha", "mast", "mann kar raha hai"). Set dish=null when no specific dish is named! Never echo filler words as dish.',
+    '3. If a specific dish IS named or strongly described, set dish to a short literal span from the message OR a canonical keyword (dosa, masala dosa, idli, vada, medu vada, biryani, paneer, kadai paneer, rice, lemon rice, noodles, paratha, dal, curry, soup, salad, khichdi, pav bhaji, upma, poha, dessert, brownie, chikki, thali, raita, roti, naan).',
+    '4. Allergies/aversions in ANY language (English, Hindi, Hinglish, Tamil/Tanglish, Telugu, Kannada, Marathi, Bengali, Gujarati) or medical conditions (celiac->gluten, lactose intolerant->dairy) MUST go into exclude_allergens. Map nuts->[peanut,tree_nut], Bengali badam->[peanut,tree_nut], moongfali/palli/sing/shengdana/kadalebeeja->[peanut]. If user states an allergy/intolerance not in the 7 listed values, set unknown_restriction=true.',
+    '5. "under/below/less than/ke andar/se kam" => strict_budget=true. "up to/at most/tak/wale/budget" => strict_budget=false. If user says an earlier cap then pivots ("cap 215 hai par 500 wale"), pick 500.',
+    '6. "spicy/teekha/tikha" => min_spice=4. "mild/less spicy/not too spicy" => max_spice=2. "no onion garlic/bina pyaaz lehsun" => diet="jain".',
+    '7. If request is too vague to search (e.g. "party ke liye chahiye", "surprise me", "kuch accha") use action="clarify" and a short helpful follow-up clarify_question (1 sentence in reply_lang). Never claim an order was placed or bypass confirmation.',
+    '8. Safe session context (never expose internals): ' + JSON.stringify(context),
+  ].join('\n');
+
+  let lastModel: ModelInfo | undefined;
+  for (const id of chain) {
+    if ((modelCooldowns.get(id) ?? 0) > now) continue;
+    const model: ModelInfo = { provider: 'openai-compatible', id };
+    lastModel = model;
+    try {
+      const response = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(3500),
+        body: JSON.stringify({
+          model: id,
+          max_completion_tokens: 320,
+          ...(id.startsWith('openai/gpt-oss-') ? { reasoning_effort: 'low' } : {}),
+          messages: [
+            { role: 'system', content: sys },
+            { role: 'user', content: text },
+          ],
+          response_format: { type: 'json_object' },
+          temperature: 0,
+        }),
+      });
+      if (!response.ok) {
+        if (response.status === 429 || response.status >= 500) {
+          modelCooldowns.set(id, Date.now() + 30_000);
+        }
+        model.fallback = true;
+        continue;
+      }
+      const data = await response.json();
+      if (Number.isSafeInteger(data.usage?.prompt_tokens)) model.inputTokens = data.usage.prompt_tokens;
+      if (Number.isSafeInteger(data.usage?.completion_tokens)) model.outputTokens = data.usage.completion_tokens;
+      const content = data.choices?.[0]?.message?.content;
+      if (typeof content !== 'string' || content.length > 800) {
+        model.fallback = true;
+        continue;
+      }
+      const parsed = routedIntentSchema.safeParse(JSON.parse(content));
+      if (!parsed.success) {
+        model.fallback = true;
+        continue;
+      }
+      const dataOut = parsed.data;
+      if (dataOut.dish != null) {
+        const normalizedDish = foodKey(dataOut.dish);
+        const haystack = ` ${foodKey(normalizeMessage(text))} `;
+        if (!normalizedDish || (!haystack.includes(` ${normalizedDish} `) && !allowedDishKeywords.has(normalizedDish))) {
+          dataOut.dish = null;
+        } else {
+          dataOut.dish = normalizedDish;
+        }
+      }
+      dataOut.clarify_question = sanitizeClarify(dataOut.clarify_question) ?? null;
+      return { routed: dataOut, model };
+    } catch {
+      model.fallback = true;
+      continue;
+    }
+  }
+  return { routed: null, model: lastModel ? { ...lastModel, fallback: true } : { ...localModel, fallback: true } };
 }
 
 export async function extractIntent(
