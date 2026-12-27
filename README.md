@@ -4,6 +4,22 @@ Order a meal with a budget, a delivery time, and dietary constraints. Try **“S
 
 [Architecture](ARCHITECTURE.md) · [40-case report](reports/final/summary.md) · [Redacted traces](reports/final/cases.jsonl) · [Safety tests](tests/mcp.test.ts)
 
+### Hackathon demo
+
+**Temporary demo through 3 January 2027, 21:01 IST.** Use synthetic profiles. After the cutoff the IP can be reassigned. Do not reuse these URLs or tokens after that time.
+
+- [Genie web app](https://twiggy-13-203-66-143.sslip.io) and [deployment health](https://twiggy-13-203-66-143.sslip.io/health)
+- Streamable HTTP endpoint `https://twiggy-13-203-66-143.sslip.io/mcp`
+- Get a fresh bearer token with the command below. Supply the returned token as `Authorization: Bearer <token>` to your MCP client.
+
+```sh
+curl -fsS https://twiggy-13-203-66-143.sslip.io/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+Try “I would fancy a plate of Medu Vada” on that profile. Genie first checks the catalogue. When a conversational phrase misses, Groq can propose a shorter literal phrase. Genie reapplies the same filters and shows choices, leaving the cart untouched. Select one, ask “make it two” and inspect the budget check before confirming.
+
 ### Groq setup
 
 For the optional language fallback, copy `.env.example` to `.env` and fill these three settings locally. Never commit the key or expose it to the frontend.
@@ -92,6 +108,10 @@ npm run eval -- --limit 5
 
 The wrapper launches a separate loopback server on a random port with in-memory SQLite. Tests shorten the simulator and TTL. The sample run uses normal timing. Set BASE_URL or pass `--base-url https://your-host.example` to target a running instance. These runs create fresh users and simulated orders. Use an isolated test deployment. Timer-specific tests skip on external servers.
 
+### Live evaluation on AWS Mumbai
+
+On 27 December 2026, deployed revision [a8c3c63](https://github.com/idi01-git/twiggy-genie/commit/a8c3c637d201a0d65fe4c2c32f2211adeab22c63) achieved **34/40 literal completions** and 40/40 useful outcomes. Six unavailable cases received grounded responses. The run recorded zero observed constraint violations, errors or timeouts. Mean dialogue latency was 184 ms (p95 321 ms) and mean tool calls were 3.35 per case. Most requests followed deterministic paths. The one Groq call used 185 input and 32 output tokens, estimated at $0.00004297 using [Groq rates](https://console.groq.com/docs/models), excluding infrastructure. See the [per-case results](reports/final/aws.md) and [machine-readable metrics](reports/final/aws.json).
+
 ### Measured local results
 
 Run [e208f22](https://github.com/idi01-git/twiggy-genie/commit/e208f2272c318bac7d96d94d054c1e03b69ff004), 27 December 2026, all 40 supplied requests in file order. One fresh identity per case. [Raw metrics](reports/final/summary.json) and [failed or untestable checks](reports/final/failures.md).
@@ -117,7 +137,7 @@ Six requests cannot exercise all their expected checks. Pune has no paneer birya
 
 ### Optional inference
 
-Default operation uses a local English/Hinglish parser and a bounded tool controller. Set GENIE_MODEL, GENIE_API_KEY and optionally GENIE_BASE_URL for an OpenAI-compatible JSON extraction fallback on unclear requests. It may propose a literal phrase for browsing and cannot approve or mutate orders. The user message goes to that provider when the fallback runs. It was not used for the published numbers. For cost attribution set both per-million USD rates, source and date from [.env.example](.env.example). Unknown costs are reported as unknown. To load a local file use `node --env-file=.env --import tsx src/server.ts`.
+Default operation uses a local English/Hinglish parser and a bounded tool controller. Set GENIE_MODEL, GENIE_API_KEY and optionally GENIE_BASE_URL for an OpenAI-compatible JSON extraction fallback on unclear requests. It may propose a literal phrase for browsing and cannot approve or mutate orders. The user message goes to that provider when the fallback runs. The local baseline above ran without the fallback. For cost attribution set both per-million USD rates, source and date from [.env.example](.env.example). Unknown costs are reported as unknown. To load a local file use `node --env-file=.env --import tsx src/server.ts`.
 
 ## Deployment
 
